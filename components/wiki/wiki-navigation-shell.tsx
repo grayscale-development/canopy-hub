@@ -5,6 +5,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { WikiAlerts } from "@/components/wiki/wiki-alerts"
+import { Button } from "@/components/ui/button"
 import { WikiRepositorySidebar } from "@/components/wiki/wiki-repository-sidebar"
 import {
   Breadcrumb,
@@ -91,6 +92,7 @@ export function WikiHeader({
   const node = resolveNumericWikiPath(nodes, path)?.node
   const breadcrumbs = node ? buildWikiBreadcrumbs(nodes, node) : []
   const isTagsDirectory = path.length === 1 && path[0] === "tags"
+  const isMoveTracker = path.length === 1 && path[0] === "move"
   const repository = getWikiRepositoryByShortId(Number(path[0]))
 
   return (
@@ -119,7 +121,7 @@ export function WikiHeader({
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
-        ) : isTagsDirectory ? (
+        ) : isTagsDirectory || (isMoveTracker && canManageWiki) ? (
           <Breadcrumb>
             <BreadcrumbList className="flex-nowrap overflow-hidden">
               <BreadcrumbItem>
@@ -129,7 +131,9 @@ export function WikiHeader({
               </BreadcrumbItem>
               <BreadcrumbSeparator />
               <BreadcrumbItem>
-                <BreadcrumbPage>Tags</BreadcrumbPage>
+                <BreadcrumbPage>
+                  {isMoveTracker ? "Wiki move" : "Tags"}
+                </BreadcrumbPage>
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
@@ -145,7 +149,12 @@ export function WikiHeader({
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {canManageWiki ? (
-          <WikiAlerts nodes={[...nodes, ...archivedNodes]} />
+          <>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/wiki/move">Wiki move</Link>
+            </Button>
+            <WikiAlerts nodes={[...nodes, ...archivedNodes]} />
+          </>
         ) : null}
       </div>
     </header>
@@ -186,7 +195,7 @@ export function WikiRepositoryNavigation({
   return (
     <div
       className={
-        pathname === "/wiki/tags"
+        pathname === "/wiki/tags" || pathname === "/wiki/move"
           ? "hidden min-h-0 lg:block"
           : "min-h-0 shrink-0"
       }

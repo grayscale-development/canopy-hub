@@ -5,6 +5,7 @@ import {
   buildNumericWikiTree,
   findDefaultNumericWikiPagePath,
   findFirstPublishedNumericWikiPagePath,
+  isReservedWikiSegment,
   parseWikiPath,
   resolveNumericWikiPath,
 } from "@/lib/wiki-paths"
@@ -220,5 +221,14 @@ describe("numeric area selection", () => {
       item.short_id === 1 ? { ...item, status: "archived" as const } : item
     )
     expect(findFirstPublishedNumericWikiPagePath(archivedRoot, 4)).toBeNull()
+  })
+})
+
+describe("reserved wiki segments", () => {
+  it("treats tags and move as reserved", () => {
+    expect(isReservedWikiSegment("tags")).toBe(true)
+    expect(isReservedWikiSegment("move")).toBe(true)
+    expect(isReservedWikiSegment("1")).toBe(false)
+    expect(isReservedWikiSegment("alerts")).toBe(false)
   })
 })

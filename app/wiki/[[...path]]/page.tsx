@@ -1,5 +1,12 @@
-import { buildNumericWikiPath, resolveNumericWikiPath } from "@/lib/wiki-paths"
+import {
+  buildNumericWikiPath,
+  isReservedWikiSegment,
+  resolveNumericWikiPath,
+} from "@/lib/wiki-paths"
 import { notFound, redirect } from "next/navigation"
+import type { Metadata } from "next"
+
+import { WikiMoveScreen } from "@/components/wiki/wiki-move-screen"
 
 import {
   WikiEditModeGate,
@@ -48,8 +55,16 @@ import {
   type WikiRevisionMetadata,
 } from "@/lib/wiki"
 
-export const metadata = {
-  title: "Wiki",
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ path?: string[] }>
+}): Promise<Metadata> {
+  const { path = [] } = await params
+  if (path.length === 1 && path[0] === "move") {
+    return { title: "Wiki move" }
+  }
+  return { title: "Wiki" }
 }
 
 function getAuthUserDisplayName(user: {
@@ -212,7 +227,15 @@ export default async function WikiPage({
   searchParams,
 }: {
   params: Promise<{ path?: string[] }>
-  searchParams: Promise<{ revision?: string; tag?: string; section?: string }>
+  searchParams: Promise<{
+    revision?: string
+    tag?: string
+    section?: string
+    dept?: string
+    source?: string
+    status?: string
+    q?: string
+  }>
 }) {
   const supabase = await createSupabaseServerClient()
   const {
@@ -240,6 +263,8 @@ export default async function WikiPage({
   })
 
   const [{ path = [] }, query] = await Promise.all([params, searchParams])
+  const isMoveTracker = path.length === 1 && path[0] === "move"
+  if (isMoveTracker && !canManageWiki) notFound()
   const { tag: highlightedTag = "", section: highlightedSection = "" } = query
   let nodes: WikiNodeRow[]
   try {
@@ -251,7 +276,29 @@ export default async function WikiPage({
     throw error
   }
   const isTagsDirectory = path.length === 1 && path[0] === "tags"
-  if (canManageWiki && path.length && !isTagsDirectory) {
+  const reservedSegment =
+    path.length === 1 && isReservedWikiSegment(path[0] ?? "")
+  if (isMoveTracker) {
+    return (
+      <div
+        data-milo-clearance
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-white dark:bg-[#1F1F1F]"
+      >
+        <WikiMoveScreen
+          nodes={nodes}
+          userId={user.id}
+          userName={getAuthUserDisplayName(user)}
+          query={{
+            dept: query.dept,
+            source: query.source,
+            status: query.status,
+            q: query.q,
+          }}
+        />
+      </div>
+    )
+  }
+  if (canManageWiki && path.length && !reservedSegment) {
     const archived = await fetchArchivedWikiNodes(supabase)
     const allNodes = [
       ...nodes.filter((item) => item.status !== "archived"),
@@ -279,7 +326,7 @@ export default async function WikiPage({
     }
   }
   const [pageData, ordinaryTags] = await Promise.all([
-    path.length && !isTagsDirectory ? fetchWikiPageData(supabase, path) : null,
+    path.length && !reservedSegment ? fetchWikiPageData(supabase, path) : null,
     isTagsDirectory ? [] : fetchWikiTags(supabase),
   ])
   // Cleanup must include every tag and every page, including drafts and archives.
@@ -330,7 +377,7 @@ export default async function WikiPage({
     WikiRevisionMetadata,
     "author"
   >[]
-  if (path.length && !isTagsDirectory && !pageData) notFound()
+  if (path.length && !reservedSegment && !pageData) notFound()
   if (pageData && pageData.path !== path.join("/")) {
     const search = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {

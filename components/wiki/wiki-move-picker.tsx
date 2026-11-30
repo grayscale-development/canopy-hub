@@ -3,6 +3,7 @@
 import * as React from "react"
 import { ChevronRightIcon, FileTextIcon, FolderIcon } from "lucide-react"
 
+import { cn } from "@/lib/utils"
 import type { WikiNodeRow } from "@/lib/wiki"
 
 function isDescendantOf(
@@ -39,6 +40,8 @@ export function WikiMovePicker({
   excludedNodeId,
   includePages = false,
   initialOpenFolderId = null,
+  className,
+  autoFocus = false,
 }: {
   nodes: WikiNodeRow[]
   selectedTargetId: string | null
@@ -46,6 +49,8 @@ export function WikiMovePicker({
   excludedNodeId?: string
   includePages?: boolean
   initialOpenFolderId?: string | null
+  className?: string
+  autoFocus?: boolean
 }) {
   const scrollRef = React.useRef<HTMLDivElement>(null)
   const selectedPath = wikiFolderPath(nodes, selectedTargetId)
@@ -94,7 +99,12 @@ export function WikiMovePicker({
   return (
     <div
       ref={scrollRef}
-      className="flex h-[420px] overflow-x-auto rounded-lg border bg-muted/20"
+      tabIndex={-1}
+      autoFocus={autoFocus}
+      className={cn(
+        "flex h-[420px] max-w-full overflow-x-auto rounded-lg border bg-muted/20",
+        className
+      )}
       aria-label="Wiki destination folders"
     >
       {columns.map((column, columnIndex) => (
