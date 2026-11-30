@@ -4,11 +4,12 @@ import {
   type WikiNodeRow,
 } from "@/lib/wiki"
 import type { WikiMoveReason, WikiMoveSource } from "@/lib/wiki-move"
-import type {
-  WikiMoveDepartmentOption,
-  WikiMoveItemView,
-  WikiMoveReassignment,
-  WikiMoveUnreadable,
+import {
+  wikiMoveTrackerSignature,
+  type WikiMoveDepartmentOption,
+  type WikiMoveItemView,
+  type WikiMoveReassignment,
+  type WikiMoveUnreadable,
 } from "@/lib/wiki-move-view"
 
 type ItemRow = {
@@ -31,6 +32,7 @@ type ItemRow = {
   decided_at: string | null
   version: number
   needs_recheck: boolean
+  missing_from_crawl: boolean
 }
 
 type EventRow = {
@@ -86,6 +88,7 @@ function toItem(row: ItemRow): WikiMoveItemView {
     decidedAt: row.decided_at,
     version: row.version,
     needsRecheck: row.needs_recheck,
+    missingFromCrawl: row.missing_from_crawl,
   }
 }
 
@@ -101,7 +104,7 @@ export async function loadWikiMoveTracker(
         supabase
           .from("wiki_move_items")
           .select(
-            "id,source,title,url,item_type,folder_path,old_pages,unreadable,note,department_id,department_title_snapshot,status,hub_node_id,reason,decision_note,decided_by,decided_at,version,needs_recheck"
+            "id,source,title,url,item_type,folder_path,old_pages,unreadable,note,department_id,department_title_snapshot,status,hub_node_id,reason,decision_note,decided_by,decided_at,version,needs_recheck,missing_from_crawl"
           )
           .order("id")
           .range(from, to)
@@ -129,6 +132,7 @@ export async function loadWikiMoveTracker(
           .select("id,item_id,from_title,to_department_id,created_at")
           .eq("action", "reassigned")
           .order("created_at", { ascending: false })
+          .order("id", { ascending: false })
           .range(from, to)
       ),
       fetchArchivedWikiNodes(supabase),
@@ -159,8 +163,6 @@ export async function loadWikiMoveTracker(
     toDepartmentId: row.to_department_id,
     createdAt: row.created_at,
   }))
-  let signature = items.length * 33 + events.length
-  for (const item of items) signature = (signature + item.version) | 0
 
   return {
     items,
@@ -168,7 +170,7 @@ export async function loadWikiMoveTracker(
     events,
     names,
     archivedNodes: archivedNodes as WikiNodeRow[],
-    signature: String(signature),
+    signature: wikiMoveTrackerSignature(items, events),
     currentUserId: user.id,
   }
 }

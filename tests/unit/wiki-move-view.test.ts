@@ -11,12 +11,15 @@ import {
   latestMoveIn,
   parseWikiMoveFilters,
   resolvePastedHubPage,
+  defaultWikiMoveDepartment,
   wikiMoveCsvDocument,
   wikiMoveCsvFilename,
+  wikiMoveDepartmentFilterOptions,
   wikiMoveExternalHref,
   wikiMoveItemVisible,
   wikiMoveProgressFor,
   wikiMoveSearchHref,
+  wikiMoveTrackerSignature,
   WIKI_MOVE_RECENT_MS,
   type WikiMoveItemView,
   type WikiMoveReassignment,
@@ -46,6 +49,7 @@ function item(overrides: Partial<WikiMoveItemView> = {}): WikiMoveItemView {
     decidedAt: null,
     version: 1,
     needsRecheck: false,
+    missingFromCrawl: false,
     ...overrides,
   }
 }
@@ -249,6 +253,41 @@ describe("wiki move list rules", () => {
     expect(wikiMoveItemVisible(open, filters, null, NOW)).toBe(true)
     expect(wikiMoveItemVisible(done, filters, null, NOW)).toBe(false)
     expect(wikiMoveItemVisible(changed, filters, null, NOW)).toBe(true)
+    expect(
+      wikiMoveItemVisible(
+        item({ id: "gone", status: "moved", missingFromCrawl: true }),
+        filters,
+        null,
+        NOW
+      )
+    ).toBe(true)
+  })
+
+  it("lists departments that have items and pins Unassigned only while it is used", () => {
+    const departments = [
+      { id: "dept-hr", title: "Human Resources" },
+      { id: "dept-training", title: "Training" },
+    ]
+    const rows = [
+      item(),
+      item({ id: "open", departmentId: null, departmentTitle: null }),
+    ]
+    expect(
+      wikiMoveDepartmentFilterOptions(rows, departments, "dept-training")
+    ).toEqual([
+      { id: "unassigned", title: "Unassigned" },
+      { id: "dept-training", title: "Training" },
+    ])
+    expect(
+      wikiMoveDepartmentFilterOptions([item()], departments, "dept-hr")
+    ).toEqual([
+      { id: "dept-hr", title: "Human Resources" },
+      { id: "dept-training", title: "Training" },
+    ])
+    expect(defaultWikiMoveDepartment(rows, departments)).toBe("unassigned")
+    expect(defaultWikiMoveDepartment([item()], departments)).toBe(
+      "dept-training"
+    )
   })
 
   it("matches a reassignment into this team from the last 7 days", () => {
@@ -301,7 +340,14 @@ describe("wiki move CSV", () => {
     expect(escapeCsvCell("\rcmd")).toBe('"' + "'\rcmd" + '"')
     expect(escapeCsvCell('say "hi", friend')).toBe('"say ""hi"", friend"')
     expect(escapeCsvCell("=1,2")).toBe(`"'=1,2"`)
+    expect(escapeCsvCell(" =1+1")).toBe("' =1+1")
+    expect(escapeCsvCell("\n=1+1")).toBe('"\'\n=1+1"')
     expect(escapeCsvCell("Funding checklist")).toBe("Funding checklist")
+    const before = item()
+    const after = item({ title: "Renamed checklist", needsRecheck: true })
+    expect(wikiMoveTrackerSignature([before], [])).not.toBe(
+      wikiMoveTrackerSignature([after], [])
+    )
     expect(
       buildWikiMoveCsv([
         ["item", "url"],

@@ -24,6 +24,18 @@
 - Simplicity first. Reuse the hub2 design system in `components/ui` and existing sidebar and accessory patterns; avoid one-off styling and new chrome.
 - Use inline page-name links in Milo and wiki text, without leftover `[n]` markers or raw paths. Keep empty states and pills compact.
 
+## Review notes
+
+From the wiki move tracker review. Apply these on the next similar change.
+
+- A fixed-height header cannot use a wrapping breadcrumb. `BreadcrumbList` wraps (`flex-wrap`, `wrap-break-word`). At 390px the current page title breaks onto a second line and sits beside the header actions. Keep that crumb `whitespace-nowrap` and `truncate`, and look at the phone header before calling the layout done.
+- The department filter lists teams that have items. Pin Unassigned first only while it has items, and do not default the page to an empty Unassigned list. The send picker still lists every department.
+- Load crawl flags (`needs_recheck`, `missing_from_crawl`) and show them. A focus refresh that hashes only `version` misses a re-seed, because the seed does not bump `version`.
+- Escape CSV formula characters before quoting, including a `=`, `+`, `-`, or `@` after leading whitespace.
+- An optimistic row has to match the RPC. Sending to Unassigned clears `department_title_snapshot`.
+- Page a PostgREST read with a unique order (`created_at`, `id`). `created_at` alone can skip or repeat rows past 1,000.
+- Re-check an external href against the allowlist on the client. A database check is not enough for the rendered link.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know

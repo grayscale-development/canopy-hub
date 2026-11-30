@@ -430,6 +430,17 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
     ).toBeVisible()
     if (viewport.width === 390) {
       await expectNoHorizontalScroll(page)
+      const header = page.locator("header")
+      const crumb = header.locator("[aria-current='page']")
+      const crumbBox = await crumb.boundingBox()
+      const moveLink = header.locator("a", { hasText: "Wiki move" })
+      const linkBox = await moveLink.boundingBox()
+      expect(crumbBox?.height ?? 99).toBeLessThan(24)
+      expect(linkBox?.height ?? 99).toBeLessThan(44)
+      expect((crumbBox?.x ?? 0) + (crumbBox?.width ?? 0)).toBeLessThanOrEqual(
+        (linkBox?.x ?? 0) + 1
+      )
+      expect(await crumb.innerText()).toBe("Wiki move")
       const box = await page
         .getByRole("button", { name: /Mark moved:/ })
         .first()

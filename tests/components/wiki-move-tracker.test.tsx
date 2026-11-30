@@ -58,6 +58,7 @@ function row(overrides: Partial<WikiMoveItemView> = {}): WikiMoveItemView {
     decidedAt: null,
     version: 1,
     needsRecheck: false,
+    missingFromCrawl: false,
     ...overrides,
   }
 }
@@ -174,5 +175,25 @@ describe("wiki move tracker", () => {
       screen.getByRole("button", { name: "Change: Funding checklist" })
     ).toBeVisible()
     expect(screen.queryByRole("button", { name: /Not needed:/ })).toBeNull()
+  })
+
+  it("shows a deleted department and a file missing from the crawl", () => {
+    renderTracker([
+      row({
+        id: "deleted-dept",
+        title: "Old marketing flyer",
+        departmentTitle: "Marketing",
+        missingFromCrawl: true,
+      }),
+    ])
+    expect(screen.getByText("Unassigned (was Marketing)")).toBeInTheDocument()
+    expect(
+      screen.getByText("Missing from the latest crawl")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", {
+        name: "Send to another team: Old marketing flyer",
+      })
+    ).toBeVisible()
   })
 })

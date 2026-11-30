@@ -58,6 +58,7 @@ import {
   wikiMoveActionError,
   wikiMoveCsvDocument,
   wikiMoveCsvFilename,
+  wikiMoveDepartmentFilterOptions,
   wikiMoveDepartmentLabel,
   wikiMoveExternalHref,
   wikiMoveItemVisible,
@@ -67,7 +68,6 @@ import {
   wikiMoveSearchHref,
   wikiMoveSourceTag,
   wikiMoveTypeLabel,
-  WIKI_MOVE_UNASSIGNED,
   type WikiMoveDepartmentOption,
   type WikiMoveFilters,
   type WikiMoveItemView,
@@ -360,7 +360,13 @@ export function WikiMoveTracker({
         showFailure(error ?? new Error("Could not save that change."))
         return
       }
-      replaceItem({ ...snapshot, version: restored })
+      setData((current) => ({
+        ...current,
+        items: current.items.map((item) =>
+          item.id === snapshot.id ? { ...snapshot, version: restored } : item
+        ),
+        events: current.events.filter((event) => event.eventId !== eventId),
+      }))
       toast.success("Undone")
     })
   }
@@ -479,7 +485,7 @@ export function WikiMoveTracker({
             "that team")
       const fromTitle =
         item.departmentId === null
-          ? "Unassigned"
+          ? item.departmentTitle || "Unassigned"
           : (departments.find((entry) => entry.id === item.departmentId)
               ?.title ??
             item.departmentTitle ??
@@ -491,8 +497,7 @@ export function WikiMoveTracker({
         {
           ...item,
           departmentId,
-          departmentTitle:
-            departmentId === null ? item.departmentTitle : target,
+          departmentTitle: departmentId === null ? null : target,
           version: saved,
         },
         {
@@ -553,13 +558,11 @@ export function WikiMoveTracker({
     URL.revokeObjectURL(url)
   }
 
-  const departmentOptions = [
-    { id: WIKI_MOVE_UNASSIGNED, title: "Unassigned" },
-    ...departments.map((department) => ({
-      id: department.id,
-      title: department.title,
-    })),
-  ]
+  const departmentOptions = wikiMoveDepartmentFilterOptions(
+    items,
+    departments,
+    filters.dept
+  )
 
   return (
     <TooltipProvider>
@@ -885,6 +888,13 @@ function WikiMoveRow({
         {item.departmentId === null && item.departmentTitle ? (
           <p className="text-sm text-muted-foreground">
             Unassigned (was {item.departmentTitle})
+          </p>
+        ) : null}
+        {item.missingFromCrawl ? (
+          <p>
+            <span className="inline-flex rounded-full border px-2 py-0.5 text-xs font-medium">
+              Missing from the latest crawl
+            </span>
           </p>
         ) : null}
         {movedIn ? (

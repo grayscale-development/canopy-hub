@@ -1,8 +1,8 @@
 import { WikiMoveTracker } from "@/components/wiki/wiki-move-tracker"
 import { loadWikiMoveTracker } from "@/lib/wiki-move-data"
 import {
+  defaultWikiMoveDepartment,
   parseWikiMoveFilters,
-  WIKI_MOVE_UNASSIGNED,
 } from "@/lib/wiki-move-view"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import type { WikiNodeRow } from "@/lib/wiki"
@@ -33,9 +33,13 @@ export async function WikiMoveScreen({
     if (value) params.set(key, value)
   }
   const departmentIds = data.departments.map((department) => department.id)
+  const defaultDepartmentId = defaultWikiMoveDepartment(
+    data.items,
+    data.departments
+  )
   const filters = parseWikiMoveFilters(params, {
     departmentIds,
-    defaultDepartmentId: WIKI_MOVE_UNASSIGNED,
+    defaultDepartmentId,
   })
 
   return (
@@ -50,7 +54,7 @@ export async function WikiMoveScreen({
       signature={data.signature}
       currentUserId={data.currentUserId}
       departmentIds={departmentIds}
-      defaultDepartmentId={WIKI_MOVE_UNASSIGNED}
+      defaultDepartmentId={defaultDepartmentId}
     />
   )
 }

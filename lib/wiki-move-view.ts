@@ -59,6 +59,7 @@ export type WikiMoveItemView = {
   decidedAt: string | null
   version: number
   needsRecheck: boolean
+  missingFromCrawl: boolean
 }
 
 export type WikiMoveReassignment = {
@@ -161,6 +162,86 @@ export function wikiMoveSearchHref(filters: WikiMoveFilters): string {
   return `/wiki/move?${params.toString()}`
 }
 
+export function wikiMoveDepartmentFilterOptions(
+  items: readonly Pick<WikiMoveItemView, "departmentId">[],
+  departments: readonly { id: string; title: string }[],
+  currentDept: string
+): { id: string; title: string }[] {
+  const used = new Set<string>()
+  let unassigned = false
+  for (const item of items) {
+    if (item.departmentId === null) unassigned = true
+    else used.add(item.departmentId)
+  }
+  const options: { id: string; title: string }[] = []
+  if (unassigned || currentDept === WIKI_MOVE_UNASSIGNED) {
+    options.push({ id: WIKI_MOVE_UNASSIGNED, title: "Unassigned" })
+  }
+  for (const department of departments) {
+    if (used.has(department.id) || department.id === currentDept) {
+      options.push({ id: department.id, title: department.title })
+    }
+  }
+  return options
+}
+
+export function defaultWikiMoveDepartment(
+  items: readonly Pick<WikiMoveItemView, "departmentId">[],
+  departments: readonly { id: string }[]
+): string {
+  if (items.some((item) => item.departmentId === null)) {
+    return WIKI_MOVE_UNASSIGNED
+  }
+  for (const department of departments) {
+    if (items.some((item) => item.departmentId === department.id)) {
+      return department.id
+    }
+  }
+  return WIKI_MOVE_UNASSIGNED
+}
+
+export function wikiMoveTrackerSignature(
+  items: readonly Pick<
+    WikiMoveItemView,
+    | "id"
+    | "version"
+    | "status"
+    | "departmentId"
+    | "needsRecheck"
+    | "missingFromCrawl"
+    | "title"
+    | "url"
+  >[],
+  events: readonly Pick<
+    WikiMoveReassignment,
+    "eventId" | "itemId" | "createdAt"
+  >[]
+): string {
+  let hash = (items.length * 33 + events.length) | 0
+  const mix = (value: string) => {
+    for (let index = 0; index < value.length; index += 1) {
+      hash = (hash * 33 + value.charCodeAt(index)) | 0
+    }
+  }
+  for (const item of items) {
+    mix(item.id)
+    hash = (hash * 33 + item.version) | 0
+    mix(item.status)
+    mix(item.departmentId ?? "")
+    hash =
+      (hash + (item.needsRecheck ? 17 : 0) + (item.missingFromCrawl ? 31 : 0)) |
+      0
+    mix(item.title)
+    mix(item.url)
+  }
+  for (const event of events) {
+    mix(event.eventId)
+    mix(event.itemId)
+    mix(event.createdAt)
+  }
+  return String(hash)
+}
+
 export function wikiMoveDepartmentLabel(
   dept: string,
   departments: readonly { id: string; title: string }[]
@@ -225,7 +306,7 @@ export function wikiMoveItemVisible(
     return movedIn ? isRecentlyMovedIn(movedIn.createdAt, now) : false
   }
   if (filters.status === "done") return item.status !== "todo"
-  return item.status === "todo" || item.needsRecheck
+  return item.status === "todo" || item.needsRecheck || item.missingFromCrawl
 }
 
 export function wikiMoveProgressFor(
@@ -323,10 +404,15 @@ export const WIKI_MOVE_CSV_HEADERS = [
   "team changes",
 ] as const
 
-/** Prefix formula triggers, then quote cells that contain CSV special characters. */
+/**
+ * Prefix formula triggers, then quote cells that contain CSV special characters.
+ * A trigger after leading whitespace is still a formula in Sheets and Excel.
+ */
 export function escapeCsvCell(value: string): string {
   let cell = value ?? ""
-  if (/^[=+\-@\t\r]/.test(cell)) cell = `'${cell}`
+  if (/^[=+\-@\t\r]/.test(cell) || /^\s+[=+\-@]/.test(cell)) {
+    cell = `'${cell}`
+  }
   if (/[",\n\r]/.test(cell)) cell = `"${cell.replace(/"/g, '""')}"`
   return cell
 }

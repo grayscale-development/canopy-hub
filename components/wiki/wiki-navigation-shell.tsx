@@ -96,13 +96,13 @@ export function WikiHeader({
   const repository = getWikiRepositoryByShortId(Number(path[0]))
 
   return (
-    <header className="flex h-16 shrink-0 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur">
+    <header className="flex h-16 shrink-0 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
       <SidebarTrigger className="-ml-1" />
       <Separator
         orientation="vertical"
-        className="mr-2 data-vertical:h-4 data-vertical:self-auto"
+        className="mr-1 sm:mr-2 data-vertical:h-4 data-vertical:self-auto"
       />
-      <div className="min-w-0 overflow-hidden">
+      <div className="min-w-0 flex-1 overflow-hidden">
         {breadcrumbs.length ? (
           <WikiBreadcrumbs breadcrumbs={breadcrumbs} />
         ) : repository ? (
@@ -123,15 +123,15 @@ export function WikiHeader({
           </Breadcrumb>
         ) : isTagsDirectory || (isMoveTracker && canManageWiki) ? (
           <Breadcrumb>
-            <BreadcrumbList className="flex-nowrap overflow-hidden">
-              <BreadcrumbItem>
+            <BreadcrumbList className="flex-nowrap gap-1 overflow-hidden whitespace-nowrap sm:gap-1.5">
+              <BreadcrumbItem className="shrink-0">
                 <BreadcrumbLink asChild>
                   <Link href="/wiki">Wiki</Link>
                 </BreadcrumbLink>
               </BreadcrumbItem>
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
-                <BreadcrumbPage>
+              <BreadcrumbSeparator className="shrink-0" />
+              <BreadcrumbItem className="min-w-0">
+                <BreadcrumbPage className="block truncate">
                   {isMoveTracker ? "Wiki move" : "Tags"}
                 </BreadcrumbPage>
               </BreadcrumbItem>
@@ -147,10 +147,10 @@ export function WikiHeader({
           </Breadcrumb>
         )}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-2">
         {canManageWiki ? (
           <>
-            <Button asChild variant="ghost" size="sm">
+            <Button asChild variant="ghost" size="sm" className="px-2 sm:px-3">
               <Link href="/wiki/move">Wiki move</Link>
             </Button>
             <WikiAlerts nodes={[...nodes, ...archivedNodes]} />
