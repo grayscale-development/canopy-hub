@@ -1,0 +1,572 @@
+{
+ "as_of": "2026-11-30",
+ "crawl_date": "2026-11-30",
+ "total_items": 1375,
+ "rows_total": 1407,
+ "already_in_hub_published": 18,
+ "rate_sheets_excluded": 4,
+ "by_department": {
+  "Accounting": {
+   "items": 31,
+   "high": 31,
+   "med": 0,
+   "low": 0
+  },
+  "Closing and Funding": {
+   "items": 8,
+   "high": 2,
+   "med": 6,
+   "low": 0
+  },
+  "Compliance": {
+   "items": 7,
+   "high": 7,
+   "med": 0,
+   "low": 0
+  },
+  "Credit Policy": {
+   "items": 38,
+   "high": 37,
+   "med": 1,
+   "low": 0
+  },
+  "Fulfillment": {
+   "items": 16,
+   "high": 11,
+   "med": 1,
+   "low": 4
+  },
+  "Human Resources": {
+   "items": 0,
+   "high": 0,
+   "med": 0,
+   "low": 0
+  },
+  "IT and Logins": {
+   "items": 32,
+   "high": 19,
+   "med": 8,
+   "low": 5
+  },
+  "Marketing": {
+   "items": 426,
+   "high": 373,
+   "med": 6,
+   "low": 47
+  },
+  "NANO": {
+   "items": 16,
+   "high": 0,
+   "med": 16,
+   "low": 0
+  },
+  "Operations": {
+   "items": 0,
+   "high": 0,
+   "med": 0,
+   "low": 0
+  },
+  "Originating": {
+   "items": 59,
+   "high": 1,
+   "med": 56,
+   "low": 2
+  },
+  "Post-Closing": {
+   "items": 10,
+   "high": 6,
+   "med": 4,
+   "low": 0
+  },
+  "Product Group": {
+   "items": 472,
+   "high": 449,
+   "med": 0,
+   "low": 23
+  },
+  "Quality Control": {
+   "items": 2,
+   "high": 1,
+   "med": 1,
+   "low": 0
+  },
+  "Reverse Mortgages": {
+   "items": 104,
+   "high": 37,
+   "med": 67,
+   "low": 0
+  },
+  "Secondary": {
+   "items": 7,
+   "high": 0,
+   "med": 7,
+   "low": 0
+  },
+  "Servicing": {
+   "items": 0,
+   "high": 0,
+   "med": 0,
+   "low": 0
+  },
+  "Third-Party / Specialist": {
+   "items": 54,
+   "high": 31,
+   "med": 20,
+   "low": 3
+  },
+  "Training": {
+   "items": 5,
+   "high": 0,
+   "med": 4,
+   "low": 1
+  },
+  "Underwriting": {
+   "items": 38,
+   "high": 35,
+   "med": 2,
+   "low": 1
+  },
+  "Unassigned": {
+   "items": 50,
+   "high": 0,
+   "med": 0,
+   "low": 50
+  }
+ },
+ "confidence": {
+  "med": 199,
+  "low": 136,
+  "high": 1040
+ },
+ "unassigned_groups": {
+  "Home page general item": 3,
+  "Income worksheet": 3,
+  "Best-practice email with no team named": 2,
+  "Nano Tasks launch call recording/notes; owner unclear, may be not needed": 27,
+  "Loan Docs launch recording or untitled file": 13,
+  "Cross-team rush policy": 1,
+  "Company-wide plan": 1
+ },
+ "changed_department": 95,
+ "change_patterns": [
+  [
+   "Product Group",
+   "Marketing",
+   22
+  ],
+  [
+   "Unassigned",
+   "NANO",
+   13
+  ],
+  [
+   "Originating",
+   "Third-Party / Specialist",
+   8
+  ],
+  [
+   "Unassigned",
+   "Third-Party / Specialist",
+   4
+  ],
+  [
+   "Compliance",
+   "Third-Party / Specialist",
+   4
+  ],
+  [
+   "Fulfillment",
+   "Third-Party / Specialist",
+   4
+  ],
+  [
+   "Product Group",
+   "Secondary",
+   4
+  ],
+  [
+   "Unassigned",
+   "Fulfillment",
+   3
+  ],
+  [
+   "Originating",
+   "Secondary",
+   3
+  ],
+  [
+   "Originating",
+   "NANO",
+   3
+  ],
+  [
+   "Fulfillment",
+   "IT and Logins",
+   3
+  ],
+  [
+   "Product Group",
+   "Third-Party / Specialist",
+   3
+  ],
+  [
+   "Product Group",
+   "Post-Closing",
+   3
+  ],
+  [
+   "Unassigned",
+   "Underwriting",
+   2
+  ],
+  [
+   "Originating",
+   "Training",
+   2
+  ],
+  [
+   "Originating",
+   "Closing and Funding",
+   2
+  ],
+  [
+   "Product Group",
+   "Closing and Funding",
+   2
+  ],
+  [
+   "Unassigned",
+   "Training",
+   1
+  ],
+  [
+   "Unassigned",
+   "Product Group",
+   1
+  ],
+  [
+   "Unassigned",
+   "IT and Logins",
+   1
+  ],
+  [
+   "Originating",
+   "IT and Logins",
+   1
+  ],
+  [
+   "Originating",
+   "Post-Closing",
+   1
+  ],
+  [
+   "Originating",
+   "Underwriting",
+   1
+  ],
+  [
+   "Fulfillment",
+   "Closing and Funding",
+   1
+  ],
+  [
+   "Fulfillment",
+   "Credit Policy",
+   1
+  ],
+  [
+   "Third-Party / Specialist",
+   "IT and Logins",
+   1
+  ],
+  [
+   "Underwriting",
+   "Quality Control",
+   1
+  ]
+ ],
+ "new_items": 431,
+ "new_by_page": {
+  "Home": 3,
+  "Nano Tasks Launch Resources": 5,
+  "Accounting": 2,
+  "Credit Policy": 2,
+  "IT FAQ": 1,
+  "IT Forms": 3,
+  "Google Guides": 1,
+  "Microsoft Guides": 1,
+  "Loan Officers and LOAs": 1,
+  "Specialists": 1,
+  "Product Main Page": 1,
+  "Specialty Programs": 2,
+  "Non-QM": 4,
+  "Wholesale Lender Resources": 1,
+  "MBS Highway": 2,
+  "Marketing Materials (Canva)": 397,
+  "Jumbo Resources": 4
+ },
+ "marketing": 426,
+ "noaccess_rows": [
+  [
+   "Canopy Best Practices",
+   "Folder: Sending \u201cHelp Needed\u201d Emails (6/8) (no access, contents unknown)",
+   "Unassigned",
+   "Training, Operations"
+  ],
+  [
+   "Processors",
+   "Folder: Untitled folder (no access, contents unknown)",
+   "Fulfillment",
+   "Fulfillment"
+  ],
+  [
+   "Processors",
+   "Folder: All Hands Processor Meetings (Notes & History ) (no access, contents unknown)",
+   "Fulfillment",
+   "Fulfillment, Originating"
+  ],
+  [
+   "Processors",
+   "Folder: Equifax Resources (no access, contents unknown)",
+   "Fulfillment",
+   "Fulfillment, Originating"
+  ],
+  [
+   "Specialists",
+   "Folder: Untitled folder (no access, contents unknown)",
+   "Third-Party / Specialist",
+   "Third-Party / Specialist"
+  ],
+  [
+   "Underwriters",
+   "Folder: Georgia Housing (no access, contents unknown)",
+   "Product Group",
+   "Product Group, Underwriting"
+  ],
+  [
+   "Underwriters",
+   "Folder: Tennessee Housing (no access, contents unknown)",
+   "Product Group",
+   "Product Group, Underwriting"
+  ]
+ ],
+ "changed_noaccess": 2,
+ "links_kept": {
+  "external_web": 263,
+  "mailto": 29,
+  "gcalendar": 3,
+  "gsite": 11
+ },
+ "excluded": {
+  "2023 tip emails (stale)": 12,
+  "Release-notes changelog": 1,
+  "Duplicate": 136,
+  "Announcement archive": 397,
+  "Already in the Hub (page moved)": 16,
+  "Optional IT videos": 10
+ },
+ "folder_excluded": {
+  "Release-notes changelog": 7,
+  "Rate sheet (goes stale)": 1
+ },
+ "noaccess_folders": [
+  [
+   "1XK82tqPctQGSZ7lOJJPpEAxaRgPJaW-C",
+   "Canopy Best Practices",
+   [
+    "Canopy Best Practices"
+   ]
+  ],
+  [
+   "1m-UkYfObhwmrlSgxCWSwGwB_vComuBAO",
+   "Processors",
+   [
+    "Processors"
+   ]
+  ],
+  [
+   "1anoq_VBhkFwxsDuyl69BFdS3U16i0SsY",
+   "Processors",
+   [
+    "Processors"
+   ]
+  ],
+  [
+   "1u-mccwG1p4CvsW9gMGqyH2PrtlpDRecd",
+   "Processors",
+   [
+    "Processors"
+   ]
+  ],
+  [
+   "0AIojxm8iOVdOUk9PVA",
+   "Specialists",
+   [
+    "Specialists"
+   ]
+  ],
+  [
+   "1Mxg_abl-6Qw4IjQMeUQYGCc0EyKjQWOz",
+   "Underwriters",
+   [
+    "Underwriters"
+   ]
+  ],
+  [
+   "15jyvGbxn0eacGTuMRPe17WyIn8aP4GVu",
+   "Underwriters",
+   [
+    "Underwriters"
+   ]
+  ]
+ ],
+ "empty_folders": [
+  [
+   "1ZxfYCT9i6DaxHenjRruqGLcCuTiB_GbS",
+   "Resource Folder",
+   "Wholesale Lender Resources"
+  ],
+  [
+   "1f6J-H0xlXGnu9y5VsFZKclAYe8r5IoeY",
+   "CMG Mortgage Resource Documents",
+   "Wholesale Lender Resources"
+  ],
+  [
+   "1bO_F4lUwZMkSkPKaIEjfOVP8DHpHDher",
+   "Rocket Mortgage RESOURCES",
+   "Wholesale Lender Resources"
+  ],
+  [
+   "10-F-zmMEgGumOv7KCt-hg7o1ycPnSMp4",
+   "Resources",
+   "Wholesale Lender Resources"
+  ]
+ ],
+ "by_source": {
+  "training wiki": 876,
+  "Canva marketing": 397,
+  "Reverse wiki": 102
+ },
+ "by_source_department": {
+  "training wiki": {
+   "Training": 5,
+   "Unassigned": 50,
+   "Marketing": 29,
+   "IT and Logins": 32,
+   "Originating": 59,
+   "Fulfillment": 16,
+   "Third-Party / Specialist": 54,
+   "Underwriting": 38,
+   "Product Group": 472,
+   "NANO": 16,
+   "Closing and Funding": 8,
+   "Accounting": 31,
+   "Credit Policy": 38,
+   "Compliance": 7,
+   "Secondary": 7,
+   "Post-Closing": 10,
+   "Quality Control": 2,
+   "Reverse Mortgages": 2
+  },
+  "Canva marketing": {
+   "Marketing": 397
+  },
+  "Reverse wiki": {
+   "Reverse Mortgages": 102
+  }
+ },
+ "reverse_mortgages": 104,
+ "added_nov30_pm": {
+  "new_items": 187,
+  "duplicates": {
+   "Canva tiles \u2192 already in list": 87,
+   "Canva tiles \u2192 repeated within new crawl": 25,
+   "Reverse site \u2192 repeated within new crawl": 6
+  },
+  "duplicates_total": 118,
+  "links_not_items": {
+   "Canva: link to another page of the Canva site": 2,
+   "Canva: outside site / ordering page": 5,
+   "Canva: public Canva tutorial videos (YouTube)": 18,
+   "Reverse: email": 24,
+   "Reverse: NotebookLM AI tools / Quantum Reverse app": 7,
+   "Reverse: Apps Script calculators": 5,
+   "Reverse: Freshdesk help articles (Quantum Reverse)": 58,
+   "Reverse: Google Calendar": 2
+  },
+  "unread_folders": [
+   [
+    "Canva marketing",
+    "All Flyers",
+    "Spanish Files (folder, contents not crawled)",
+    "https://drive.google.com/drive/folders/1DFx1V4QyC1dnbm_1wMc_yl5V6PKnj0S3"
+   ],
+   [
+    "Reverse wiki",
+    "Job Aids / Condos",
+    "Full FHA (folder, contents not crawled)",
+    "https://drive.google.com/drive/folders/1j4mLzS0fwoQEVYpi0NYe7MrZuwOJGOxt"
+   ],
+   [
+    "Reverse wiki",
+    "Job Aids / Condos",
+    "Single Unit (folder, contents not crawled)",
+    "https://drive.google.com/drive/folders/10lrsWcW20qqbKKTomoTEE_OBIA1n9s-i"
+   ]
+  ],
+  "media_kits": [
+   [
+    "training wiki",
+    "Specialty Programs",
+    "Marketing Kit"
+   ],
+   [
+    "training wiki",
+    "Specialty Programs",
+    "Marketing Media Kit"
+   ],
+   [
+    "training wiki",
+    "Non-QM",
+    "Marketing Kit"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "FHA Loan Program Kit"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "VA Loan Program Kit"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "Conventional Loan"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "Temporary Buydown Loan"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "JUMBO Loan Program Kit"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "Buy Before You Sell Loan Program Kit"
+   ],
+   [
+    "Canva marketing",
+    "Marketing Materials (Canva)",
+    "Construction Loan"
+   ]
+  ]
+ },
+ "unassigned": 50,
+ "low_confidence": 136
+}
