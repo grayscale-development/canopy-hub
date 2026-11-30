@@ -1,18 +1,66 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { toast } from "sonner"
+
+const supabaseState = vi.hoisted(() => ({
+  settled: false,
+  error: null as { message: string } | null,
+  release: () => undefined as void,
+}))
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(() => "toast-1"),
+    dismiss: vi.fn(),
+  },
+}))
+
+vi.mock("@/lib/supabase/client", () => ({
+  createSupabaseBrowserClient: () => ({
+    rpc: () =>
+      new Promise((resolve) => {
+        supabaseState.release = () => {
+          supabaseState.settled = true
+          resolve(
+            supabaseState.error
+              ? { data: null, error: supabaseState.error }
+              : { data: 2, error: null }
+          )
+        }
+      }),
+    from: () => {
+      const builder: Record<string, unknown> = {}
+      const self = () => builder
+      for (const method of ["select", "eq", "order", "limit", "is"]) {
+        builder[method] = self
+      }
+      builder.maybeSingle = async () => ({
+        data: { id: "event-1" },
+        error: null,
+      })
+      return builder
+    },
+  }),
+}))
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ refresh: vi.fn(), push: vi.fn(), replace: vi.fn() }),
 }))
 
 import { WikiMoveTracker } from "@/components/wiki/wiki-move-tracker"
 import type { WikiNodeRow } from "@/lib/wiki"
 import type { WikiMoveItemView } from "@/lib/wiki-move-view"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  supabaseState.settled = false
+  supabaseState.error = null
+  supabaseState.release = () => undefined
+  vi.clearAllMocks()
+})
 
 function node(
   id: string,
@@ -123,6 +171,14 @@ describe("wiki move tracker", () => {
     expect(unsafe.tagName).not.toBe("IMG")
     expect(screen.getByText("Link unavailable")).toBeInTheDocument()
     expect(document.body.querySelector("img")).toBeNull()
+
+    const bar = screen.getByRole("progressbar")
+    expect(bar).toHaveClass("h-2", "bg-foreground/15")
+    expect(bar).toHaveAttribute("aria-valuenow", "0")
+    expect(bar).toHaveAttribute("aria-valuemax", "2")
+    expect(screen.getByRole("combobox", { name: "Department" })).toHaveClass(
+      "text-left"
+    )
   })
 
   it("opens Not needed without acting, and Other requires a note", async () => {
@@ -153,6 +209,56 @@ describe("wiki move tracker", () => {
     )
     expect(screen.getByRole("dialog", { name: "Mark moved" })).toBeVisible()
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
+  })
+
+  it("updates the row and shows Undo before the save returns", async () => {
+    const user = userEvent.setup()
+    renderTracker([row()])
+    await user.click(
+      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+    )
+    await user.click(screen.getByRole("button", { name: "Save" }))
+
+    expect(
+      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+    ).toBeNull()
+    expect(
+      screen.getByText("1 of 1 items done · 1 moved · 0 not needed")
+    ).toBeInTheDocument()
+    expect(toast.success).toHaveBeenCalledWith(
+      "Marked moved",
+      expect.objectContaining({
+        action: expect.objectContaining({ label: "Undo" }),
+      })
+    )
+    expect(supabaseState.settled).toBe(false)
+    supabaseState.release()
+    await waitFor(() => expect(supabaseState.settled).toBe(true))
+  })
+
+  it("restores the row when the save fails", async () => {
+    const user = userEvent.setup()
+    supabaseState.error = { message: "nope" }
+    renderTracker([row()])
+    await user.click(
+      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+    )
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    expect(
+      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+    ).toBeNull()
+    supabaseState.release()
+    expect(
+      await screen.findByRole("button", {
+        name: "Mark moved: Funding checklist",
+      })
+    ).toBeVisible()
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Could not save that change. Refresh and try again."
+    )
+    expect(
+      screen.getByText("0 of 1 items done · 0 moved · 0 not needed")
+    ).toBeInTheDocument()
   })
 
   it("shows a done row outcome and Change", () => {

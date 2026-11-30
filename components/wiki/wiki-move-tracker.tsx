@@ -153,6 +153,7 @@ export function WikiMoveTracker({
   currentUserId,
   departmentIds,
   defaultDepartmentId,
+  occupiedDepartmentIds,
 }: {
   initialFilters: WikiMoveFilters
   initialItems: WikiMoveItemView[]
@@ -165,24 +166,39 @@ export function WikiMoveTracker({
   currentUserId: string
   departmentIds: string[]
   defaultDepartmentId: string
+  occupiedDepartmentIds?: readonly (string | null)[]
 }) {
   const router = useRouter()
   const [data, setData] = React.useState({
     signature,
     items: initialItems,
     events: initialEvents,
+    dept: initialFilters.dept,
   })
   if (data.signature !== signature) {
-    setData({ signature, items: initialItems, events: initialEvents })
+    setData({
+      signature,
+      items: initialItems,
+      events: initialEvents,
+      dept: initialFilters.dept,
+    })
   }
   const items = data.items
   const events = data.events
   const [filters, setFilters] = React.useState(initialFilters)
-  const [pendingId, setPendingId] = React.useState<string | null>(null)
+  const [pendingIds, setPendingIds] = React.useState<ReadonlySet<string>>(
+    () => new Set()
+  )
   const [conflict, setConflict] = React.useState<string | null>(null)
   const [dialog, setDialog] = React.useState<WikiMoveDialogRequest | null>(null)
   const pendingRef = React.useRef(false)
+  const writeQueue = React.useRef<Promise<unknown>[]>([])
+  const commitQueue = React.useRef<Promise<unknown>[]>([])
+  const holds = React.useRef(new Map<string, number>())
+  const generation = React.useRef(new Map<string, number>())
   const searchDirty = React.useRef(false)
+  const filtersRef = React.useRef(filters)
+  const navToken = React.useRef(0)
   const departmentIdsKey = departmentIds.join("\n")
 
   React.useEffect(() => {
@@ -196,7 +212,9 @@ export function WikiMoveTracker({
   React.useEffect(() => {
     function onPop() {
       const params = new URLSearchParams(window.location.search)
-      setFilters(parseFromWindow(params, departmentIds, defaultDepartmentId))
+      const next = parseFromWindow(params, departmentIds, defaultDepartmentId)
+      filtersRef.current = next
+      setFilters(next)
       searchDirty.current = false
     }
     window.addEventListener("popstate", onPop)
@@ -256,21 +274,41 @@ export function WikiMoveTracker({
     [items, filters, movedInByItem]
   )
   const groups = React.useMemo(() => groupWikiMoveItems(visible), [visible])
+  // Keep the bar on the loaded department while the next one is in flight.
   const progress = React.useMemo(
-    () => wikiMoveProgressFor(items, filters),
-    [items, filters]
+    () =>
+      wikiMoveProgressFor(items, {
+        dept: data.dept,
+        source: filters.source,
+      }),
+    [items, data.dept, filters.source]
   )
   const progressText = formatWikiMoveProgress(progress)
   const unreadableNote = formatUnreadableProgressNote(progress.unreadable)
   const departmentLabel = wikiMoveDepartmentLabel(filters.dept, departments)
   const hubPages = React.useMemo(() => hubPageMap(nodes), [nodes])
-  const pending = pendingId !== null
+  const departmentReady = data.dept === filters.dept
 
   function commitFilters(
     next: WikiMoveFilters,
     mode: "push" | "replace" = "push"
   ) {
+    const deptChanged = next.dept !== filtersRef.current.dept
+    filtersRef.current = next
     setFilters(next)
+    if (deptChanged) {
+      // The server loads that department. Wait for an in-flight decision so
+      // the next read sees it, and read the latest filters so a status change
+      // during that wait is included. Source, status, and search stay here.
+      const token = ++navToken.current
+      void waitForWrites().then(() => {
+        if (navToken.current !== token) return
+        const href = wikiMoveSearchHref(filtersRef.current)
+        if (mode === "replace") router.replace(href)
+        else router.push(href)
+      })
+      return
+    }
     const href = wikiMoveSearchHref(next)
     if (mode === "replace") window.history.replaceState(null, "", href)
     else window.history.pushState(null, "", href)
@@ -310,106 +348,207 @@ export function WikiMoveTracker({
     }))
   }
 
-  async function run(itemId: string, task: () => Promise<void>) {
-    if (pendingRef.current) return
-    pendingRef.current = true
-    setPendingId(itemId)
-    setConflict(null)
-    try {
-      await task()
-    } finally {
-      pendingRef.current = false
-      setPendingId(null)
-    }
+  function syncPending(itemId: string, active: boolean) {
+    setPendingIds((current) => {
+      const next = new Set(current)
+      if (active) next.add(itemId)
+      else next.delete(itemId)
+      return next
+    })
   }
 
-  function toastUndo(
-    message: string,
+  function hold(itemId: string, promise: Promise<unknown>) {
+    holds.current.set(itemId, (holds.current.get(itemId) ?? 0) + 1)
+    syncPending(itemId, true)
+    writeQueue.current.push(promise)
+    pendingRef.current = true
+    void promise.finally(() => {
+      writeQueue.current = writeQueue.current.filter((item) => item !== promise)
+      const left = (holds.current.get(itemId) ?? 1) - 1
+      if (left <= 0) {
+        holds.current.delete(itemId)
+        syncPending(itemId, false)
+      } else {
+        holds.current.set(itemId, left)
+      }
+      pendingRef.current = writeQueue.current.length > 0
+    })
+  }
+
+  function trackCommit(promise: Promise<unknown>) {
+    commitQueue.current.push(promise)
+    void promise.finally(() => {
+      commitQueue.current = commitQueue.current.filter(
+        (item) => item !== promise
+      )
+    })
+  }
+
+  function waitForWrites() {
+    return Promise.all(
+      commitQueue.current.map((item) => item.catch(() => undefined))
+    )
+  }
+
+  function bump(itemId: string) {
+    const next = (generation.current.get(itemId) ?? 0) + 1
+    generation.current.set(itemId, next)
+    return next
+  }
+
+  // The row and the Undo toast update before the RPC. The event id arrives
+  // afterwards and only the Undo action waits for it. A success does not refetch.
+  function startWrite(
     snapshot: WikiMoveItemView,
-    eventId: string,
-    version: number
+    next: WikiMoveItemView,
+    message: string,
+    run: () => Promise<{ version: number | null; error: unknown }>,
+    extraEvent?: WikiMoveReassignment
   ) {
-    toast.success(message, {
+    if ((holds.current.get(snapshot.id) ?? 0) > 0) return
+    const gen = bump(snapshot.id)
+    const optimisticEventId = extraEvent?.eventId
+    replaceItem(next, extraEvent)
+    setDialog(null)
+    setConflict(null)
+    let finish: (result: {
+      ok: boolean
+      version: number
+      eventId: string | null
+    }) => void = () => undefined
+    const ready = new Promise<{
+      ok: boolean
+      version: number
+      eventId: string | null
+    }>((resolve) => {
+      finish = resolve
+    })
+    const toastId = toast.success(message, {
       duration: 12000,
       action: {
         label: "Undo",
         onClick: () => {
-          void undo(snapshot, eventId, version)
+          const undoGen = bump(snapshot.id)
+          setData((current) => ({
+            ...current,
+            items: current.items.map((item) =>
+              item.id === snapshot.id ? snapshot : item
+            ),
+            events: optimisticEventId
+              ? current.events.filter(
+                  (event) => event.eventId !== optimisticEventId
+                )
+              : current.events,
+          }))
+          toast.dismiss(toastId)
+          const undoneId = toast.success("Undone")
+          const undoTask = ready.then(async (result) => {
+            if (generation.current.get(snapshot.id) !== undoGen) return
+            if (!result.ok || !result.eventId) {
+              toast.dismiss(undoneId)
+              showFailure(new Error("Could not save that change."))
+              router.refresh()
+              return
+            }
+            const supabase = createSupabaseBrowserClient()
+            const { data: nextVersion, error } = await supabase.rpc(
+              "wiki_move_undo",
+              {
+                p_item_id: snapshot.id,
+                p_event_id: result.eventId,
+                p_expected_version: result.version,
+              }
+            )
+            const restored = versionFrom(nextVersion)
+            if (error || restored === null) {
+              throw error ?? new Error("Could not save that change.")
+            }
+            if (generation.current.get(snapshot.id) !== undoGen) return
+            setData((current) => ({
+              ...current,
+              items: current.items.map((item) =>
+                item.id === snapshot.id
+                  ? { ...snapshot, version: restored }
+                  : item
+              ),
+            }))
+            // Department changes remount the list from the server. Refresh so
+            // an undo started on the previous department drops the row there.
+            router.refresh()
+          })
+          hold(snapshot.id, undoTask)
+          trackCommit(undoTask)
+          void undoTask.catch((error: unknown) => {
+            if (generation.current.get(snapshot.id) !== undoGen) return
+            toast.dismiss(undoneId)
+            showFailure(error)
+          })
         },
       },
     })
-  }
-
-  async function undo(
-    snapshot: WikiMoveItemView,
-    eventId: string,
-    version: number
-  ) {
-    await run(snapshot.id, async () => {
-      const supabase = createSupabaseBrowserClient()
-      const { data: nextVersion, error } = await supabase.rpc(
-        "wiki_move_undo",
-        {
-          p_item_id: snapshot.id,
-          p_event_id: eventId,
-          p_expected_version: version,
-        }
-      )
-      const restored = versionFrom(nextVersion)
-      if (error || restored === null) {
-        showFailure(error ?? new Error("Could not save that change."))
-        return
-      }
-      setData((current) => ({
-        ...current,
-        items: current.items.map((item) =>
-          item.id === snapshot.id ? { ...snapshot, version: restored } : item
-        ),
-        events: current.events.filter((event) => event.eventId !== eventId),
-      }))
-      toast.success("Undone")
+    let releaseCommit: () => void = () => undefined
+    const committed = new Promise<void>((resolve) => {
+      releaseCommit = resolve
     })
-  }
-
-  async function finishWrite(
-    snapshot: WikiMoveItemView,
-    version: number,
-    message: string,
-    next: WikiMoveItemView,
-    extraEvent?: WikiMoveReassignment
-  ) {
-    // Show the new row before the event read. Undo needs that id, and the
-    // toast waits for it. A success does not refetch; focus and conflicts do.
-    replaceItem(next)
-    setDialog(null)
-    const eventId = await latestEventId(snapshot.id)
-    if (extraEvent && eventId) {
-      setData((current) => ({
-        ...current,
-        events: [{ ...extraEvent, eventId }, ...current.events],
-      }))
-    }
-    if (eventId) toastUndo(message, snapshot, eventId, version)
-    else toast.success(message)
+    trackCommit(committed)
+    const saved = (async () => {
+      try {
+        const { version, error } = await run()
+        releaseCommit()
+        if (error || version === null) {
+          throw error ?? new Error("Could not save that change.")
+        }
+        const eventId = await latestEventId(snapshot.id)
+        if (
+          extraEvent &&
+          eventId &&
+          generation.current.get(snapshot.id) === gen
+        ) {
+          setData((current) => ({
+            ...current,
+            events: current.events.map((event) =>
+              event.eventId === optimisticEventId
+                ? { ...event, eventId }
+                : event
+            ),
+          }))
+        }
+        if (
+          generation.current.get(snapshot.id) === gen &&
+          version !== next.version
+        ) {
+          setData((current) => ({
+            ...current,
+            items: current.items.map((item) =>
+              item.id === snapshot.id ? { ...item, version } : item
+            ),
+          }))
+        }
+        finish({ ok: Boolean(eventId), version, eventId })
+      } catch (error) {
+        releaseCommit()
+        finish({ ok: false, version: snapshot.version, eventId: null })
+        if (generation.current.get(snapshot.id) !== gen) return
+        toast.dismiss(toastId)
+        replaceItem(snapshot)
+        if (optimisticEventId) {
+          setData((current) => ({
+            ...current,
+            events: current.events.filter(
+              (event) => event.eventId !== optimisticEventId
+            ),
+          }))
+        }
+        showFailure(error)
+      }
+    })()
+    hold(snapshot.id, saved)
   }
 
   function onMoved(item: WikiMoveItemView, hubNodeId: string | null) {
-    void run(item.id, async () => {
-      const supabase = createSupabaseBrowserClient()
-      const { data: version, error } = await supabase.rpc("wiki_move_decide", {
-        p_item_id: item.id,
-        p_expected_version: item.version,
-        p_action: "moved",
-        p_reason: null,
-        p_note: null,
-        p_hub_node_id: hubNodeId,
-      })
-      const saved = versionFrom(version)
-      if (error || saved === null) {
-        showFailure(error ?? new Error("Could not save that change."))
-        return
-      }
-      await finishWrite(item, saved, "Marked moved", {
+    startWrite(
+      item,
+      {
         ...item,
         status: "moved",
         hubNodeId,
@@ -418,9 +557,25 @@ export function WikiMoveTracker({
         decidedBy: currentUserId,
         decidedAt: new Date().toISOString(),
         needsRecheck: false,
-        version: saved,
-      })
-    })
+        version: item.version + 1,
+      },
+      "Marked moved",
+      async () => {
+        const supabase = createSupabaseBrowserClient()
+        const { data: version, error } = await supabase.rpc(
+          "wiki_move_decide",
+          {
+            p_item_id: item.id,
+            p_expected_version: item.version,
+            p_action: "moved",
+            p_reason: null,
+            p_note: null,
+            p_hub_node_id: hubNodeId,
+          }
+        )
+        return { version: versionFrom(version), error }
+      }
+    )
   }
 
   function onNotNeeded(
@@ -428,22 +583,9 @@ export function WikiMoveTracker({
     reason: WikiMoveReason,
     note: string | null
   ) {
-    void run(item.id, async () => {
-      const supabase = createSupabaseBrowserClient()
-      const { data: version, error } = await supabase.rpc("wiki_move_decide", {
-        p_item_id: item.id,
-        p_expected_version: item.version,
-        p_action: "not_needed",
-        p_reason: reason,
-        p_note: note,
-        p_hub_node_id: null,
-      })
-      const saved = versionFrom(version)
-      if (error || saved === null) {
-        showFailure(error ?? new Error("Could not save that change."))
-        return
-      }
-      await finishWrite(item, saved, "Marked not needed", {
+    startWrite(
+      item,
+      {
         ...item,
         status: "not_needed",
         hubNodeId: null,
@@ -452,9 +594,25 @@ export function WikiMoveTracker({
         decidedBy: currentUserId,
         decidedAt: new Date().toISOString(),
         needsRecheck: false,
-        version: saved,
-      })
-    })
+        version: item.version + 1,
+      },
+      "Marked not needed",
+      async () => {
+        const supabase = createSupabaseBrowserClient()
+        const { data: version, error } = await supabase.rpc(
+          "wiki_move_decide",
+          {
+            p_item_id: item.id,
+            p_expected_version: item.version,
+            p_action: "not_needed",
+            p_reason: reason,
+            p_note: note,
+            p_hub_node_id: null,
+          }
+        )
+        return { version: versionFrom(version), error }
+      }
+    )
   }
 
   function onReassign(
@@ -462,72 +620,53 @@ export function WikiMoveTracker({
     departmentId: string | null,
     note: string | null
   ) {
-    void run(item.id, async () => {
-      const supabase = createSupabaseBrowserClient()
-      const { data: version, error } = await supabase.rpc(
-        "wiki_move_reassign",
-        {
-          p_item_id: item.id,
-          p_expected_version: item.version,
-          p_to_department_id: departmentId,
-          p_note: note,
-        }
-      )
-      const saved = versionFrom(version)
-      if (error || saved === null) {
-        showFailure(error ?? new Error("Could not save that change."))
-        return
+    const target =
+      departmentId === null
+        ? "Unassigned"
+        : (departments.find((entry) => entry.id === departmentId)?.title ??
+          "that team")
+    const fromTitle =
+      item.departmentId === null
+        ? item.departmentTitle || "Unassigned"
+        : (departments.find((entry) => entry.id === item.departmentId)?.title ??
+          item.departmentTitle ??
+          "Unassigned")
+    startWrite(
+      item,
+      {
+        ...item,
+        departmentId,
+        departmentTitle: departmentId === null ? null : target,
+        version: item.version + 1,
+      },
+      `Sent to ${target}`,
+      async () => {
+        const supabase = createSupabaseBrowserClient()
+        const { data: version, error } = await supabase.rpc(
+          "wiki_move_reassign",
+          {
+            p_item_id: item.id,
+            p_expected_version: item.version,
+            p_to_department_id: departmentId,
+            p_note: note,
+          }
+        )
+        return { version: versionFrom(version), error }
+      },
+      {
+        eventId: `pending-${item.id}-${item.version}`,
+        itemId: item.id,
+        fromTitle,
+        toDepartmentId: departmentId,
+        createdAt: new Date().toISOString(),
       }
-      const target =
-        departmentId === null
-          ? "Unassigned"
-          : (departments.find((entry) => entry.id === departmentId)?.title ??
-            "that team")
-      const fromTitle =
-        item.departmentId === null
-          ? item.departmentTitle || "Unassigned"
-          : (departments.find((entry) => entry.id === item.departmentId)
-              ?.title ??
-            item.departmentTitle ??
-            "Unassigned")
-      await finishWrite(
-        item,
-        saved,
-        `Sent to ${target}`,
-        {
-          ...item,
-          departmentId,
-          departmentTitle: departmentId === null ? null : target,
-          version: saved,
-        },
-        {
-          eventId: "pending",
-          itemId: item.id,
-          fromTitle,
-          toDepartmentId: departmentId,
-          createdAt: new Date().toISOString(),
-        }
-      )
-    })
+    )
   }
 
   function onReopen(item: WikiMoveItemView) {
-    void run(item.id, async () => {
-      const supabase = createSupabaseBrowserClient()
-      const { data: version, error } = await supabase.rpc("wiki_move_decide", {
-        p_item_id: item.id,
-        p_expected_version: item.version,
-        p_action: "reopen",
-        p_reason: null,
-        p_note: null,
-        p_hub_node_id: null,
-      })
-      const saved = versionFrom(version)
-      if (error || saved === null) {
-        showFailure(error ?? new Error("Could not save that change."))
-        return
-      }
-      await finishWrite(item, saved, "Reopened", {
+    startWrite(
+      item,
+      {
         ...item,
         status: "todo",
         hubNodeId: null,
@@ -536,9 +675,25 @@ export function WikiMoveTracker({
         decidedBy: null,
         decidedAt: null,
         needsRecheck: false,
-        version: saved,
-      })
-    })
+        version: item.version + 1,
+      },
+      "Reopened",
+      async () => {
+        const supabase = createSupabaseBrowserClient()
+        const { data: version, error } = await supabase.rpc(
+          "wiki_move_decide",
+          {
+            p_item_id: item.id,
+            p_expected_version: item.version,
+            p_action: "reopen",
+            p_reason: null,
+            p_note: null,
+            p_hub_node_id: null,
+          }
+        )
+        return { version: versionFrom(version), error }
+      }
+    )
   }
 
   function exportCsv() {
@@ -559,7 +714,14 @@ export function WikiMoveTracker({
   }
 
   const departmentOptions = wikiMoveDepartmentFilterOptions(
-    items,
+    occupiedDepartmentIds
+      ? [
+          ...occupiedDepartmentIds.map((departmentId) => ({ departmentId })),
+          // A send updates the row before the next server read, so the new
+          // team has to show up in this list immediately.
+          ...items.map((item) => ({ departmentId: item.departmentId })),
+        ]
+      : items,
     departments,
     filters.dept
   )
@@ -649,23 +811,21 @@ export function WikiMoveTracker({
           <p id="wiki-move-progress" className="text-sm">
             {progressText}
           </p>
-          {progress.total > 0 ? (
+          <div
+            role={progress.total > 0 ? "progressbar" : undefined}
+            aria-labelledby="wiki-move-progress"
+            aria-valuemin={progress.total > 0 ? 0 : undefined}
+            aria-valuemax={progress.total > 0 ? progress.total : undefined}
+            aria-valuenow={progress.total > 0 ? progress.done : undefined}
+            className="h-2 overflow-hidden rounded-full bg-foreground/15"
+          >
             <div
-              role="progressbar"
-              aria-labelledby="wiki-move-progress"
-              aria-valuemin={0}
-              aria-valuemax={progress.total}
-              aria-valuenow={progress.done}
-              className="h-1 overflow-hidden rounded-full bg-muted"
-            >
-              <div
-                className="h-full bg-foreground"
-                style={{ width: `${(progress.done / progress.total) * 100}%` }}
-              />
-            </div>
-          ) : (
-            <div className="h-1 rounded-full bg-muted" />
-          )}
+              className="h-full bg-foreground"
+              style={{
+                width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
+              }}
+            />
+          </div>
           {unreadableNote ? (
             <p className="text-sm text-muted-foreground">{unreadableNote}</p>
           ) : null}
@@ -680,7 +840,7 @@ export function WikiMoveTracker({
           </p>
         ) : null}
 
-        {groups.length === 0 ? (
+        {!departmentReady ? null : groups.length === 0 ? (
           <EmptyState
             filters={filters}
             departmentLabel={departmentLabel}
@@ -705,7 +865,7 @@ export function WikiMoveTracker({
                           `${item.id}:${item.departmentId ?? ""}`
                         ) ?? null
                       }
-                      pending={pending}
+                      pending={pendingIds.has(item.id)}
                       onOpen={(kind, event) => {
                         markOpener(event)
                         setDialog({ kind, item })
@@ -724,7 +884,7 @@ export function WikiMoveTracker({
           departments={departments}
           pickerNodes={nodes}
           hubNodes={[...nodes, ...archivedNodes]}
-          pending={pending}
+          pending={dialog ? pendingIds.has(dialog.item.id) : false}
           onClose={() => setDialog(null)}
           onMoved={onMoved}
           onNotNeeded={onNotNeeded}
@@ -773,7 +933,7 @@ function FilterSelect({
       <Select value={value} onValueChange={onValueChange}>
         <SelectTrigger
           id={id}
-          className="w-full *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+          className="w-full text-left *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:text-left"
         >
           <SelectValue>{selected?.label}</SelectValue>
         </SelectTrigger>

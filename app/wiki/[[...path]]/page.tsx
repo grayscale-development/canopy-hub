@@ -6,8 +6,6 @@ import {
 import { notFound, redirect } from "next/navigation"
 import type { Metadata } from "next"
 
-import { WikiMoveScreen } from "@/components/wiki/wiki-move-screen"
-
 import {
   WikiEditModeGate,
   WikiVisibleNodeGate,
@@ -60,10 +58,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ path?: string[] }>
 }): Promise<Metadata> {
-  const { path = [] } = await params
-  if (path.length === 1 && path[0] === "move") {
-    return { title: "Wiki move" }
-  }
+  await params
   return { title: "Wiki" }
 }
 
@@ -231,10 +226,6 @@ export default async function WikiPage({
     revision?: string
     tag?: string
     section?: string
-    dept?: string
-    source?: string
-    status?: string
-    q?: string
   }>
 }) {
   const supabase = await createSupabaseServerClient()
@@ -263,8 +254,6 @@ export default async function WikiPage({
   })
 
   const [{ path = [] }, query] = await Promise.all([params, searchParams])
-  const isMoveTracker = path.length === 1 && path[0] === "move"
-  if (isMoveTracker && !canManageWiki) notFound()
   const { tag: highlightedTag = "", section: highlightedSection = "" } = query
   let nodes: WikiNodeRow[]
   try {
@@ -278,26 +267,6 @@ export default async function WikiPage({
   const isTagsDirectory = path.length === 1 && path[0] === "tags"
   const reservedSegment =
     path.length === 1 && isReservedWikiSegment(path[0] ?? "")
-  if (isMoveTracker) {
-    return (
-      <div
-        data-milo-clearance
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto overscroll-contain bg-white dark:bg-[#1F1F1F]"
-      >
-        <WikiMoveScreen
-          nodes={nodes}
-          userId={user.id}
-          userName={getAuthUserDisplayName(user)}
-          query={{
-            dept: query.dept,
-            source: query.source,
-            status: query.status,
-            q: query.q,
-          }}
-        />
-      </div>
-    )
-  }
   if (canManageWiki && path.length && !reservedSegment) {
     const archived = await fetchArchivedWikiNodes(supabase)
     const allNodes = [

@@ -5,6 +5,9 @@ import {
 } from "@/lib/wiki"
 import type { WikiMoveReason, WikiMoveSource } from "@/lib/wiki-move"
 import {
+  defaultWikiMoveDepartment,
+  parseWikiMoveFilters,
+  WIKI_MOVE_UNASSIGNED,
   wikiMoveTrackerSignature,
   type WikiMoveDepartmentOption,
   type WikiMoveItemView,
@@ -92,52 +95,74 @@ function toItem(row: ItemRow): WikiMoveItemView {
   }
 }
 
-export async function loadWikiMoveTracker(
+const ITEM_COLUMNS =
+  "id,source,title,url,item_type,folder_path,old_pages,unreadable,note,department_id,department_title_snapshot,status,hub_node_id,reason,decision_note,decided_by,decided_at,version,needs_recheck,missing_from_crawl"
+
+const DEPARTMENT_UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export type WikiMoveQuery = {
+  dept?: string
+  source?: string
+  status?: string
+  q?: string
+}
+
+function departmentIdFromFilter(dept: string): string | null {
+  return dept === WIKI_MOVE_UNASSIGNED ? null : dept
+}
+
+function itemsForDepartment(
+  supabase: SupabaseWikiClient,
+  departmentId: string | null
+) {
+  return fetchPages<ItemRow>((from, to) => {
+    const query = supabase
+      .from("wiki_move_items")
+      .select(ITEM_COLUMNS)
+      .order("id")
+    const filtered =
+      departmentId === null
+        ? query.is("department_id", null)
+        : query.eq("department_id", departmentId)
+    return filtered.range(from, to)
+  })
+}
+
+function eventsForDepartment(
+  supabase: SupabaseWikiClient,
+  departmentId: string | null
+) {
+  return fetchPages<EventRow>((from, to) => {
+    const query = supabase
+      .from("wiki_move_events")
+      .select("id,item_id,from_title,to_department_id,created_at")
+      .eq("action", "reassigned")
+    const filtered =
+      departmentId === null
+        ? query.is("to_department_id", null)
+        : query.eq("to_department_id", departmentId)
+    return filtered
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to)
+  })
+}
+
+function toEvents(rows: EventRow[]): WikiMoveReassignment[] {
+  return rows.map((row) => ({
+    eventId: row.id,
+    itemId: row.item_id,
+    fromTitle: row.from_title,
+    toDepartmentId: row.to_department_id,
+    createdAt: row.created_at,
+  }))
+}
+
+async function loadNames(
   supabase: SupabaseWikiClient,
   user: { id: string; name: string }
 ) {
-  // One item read (paged past PostgREST's 1,000-row cap) plus one reassignment
-  // read. Progress is counted from those rows, not per department.
-  const [itemRows, departmentRows, eventRows, archivedNodes] =
-    await Promise.all([
-      fetchPages<ItemRow>((from, to) =>
-        supabase
-          .from("wiki_move_items")
-          .select(
-            "id,source,title,url,item_type,folder_path,old_pages,unreadable,note,department_id,department_title_snapshot,status,hub_node_id,reason,decision_note,decided_by,decided_at,version,needs_recheck,missing_from_crawl"
-          )
-          .order("id")
-          .range(from, to)
-      ),
-      fetchPages<WikiMoveDepartmentOption>((from, to) =>
-        supabase
-          .from("support_directory_sections")
-          .select("id,title,sort_order")
-          .eq("kind", "department")
-          .order("sort_order", { ascending: true })
-          .order("title", { ascending: true })
-          .range(from, to)
-          .then((result) => ({
-            data: (result.data ?? []).map((row) => ({
-              id: String(row.id),
-              title: String(row.title),
-              sortOrder: Number(row.sort_order ?? 0),
-            })),
-            error: result.error,
-          }))
-      ),
-      fetchPages<EventRow>((from, to) =>
-        supabase
-          .from("wiki_move_events")
-          .select("id,item_id,from_title,to_department_id,created_at")
-          .eq("action", "reassigned")
-          .order("created_at", { ascending: false })
-          .order("id", { ascending: false })
-          .range(from, to)
-      ),
-      fetchArchivedWikiNodes(supabase),
-    ])
-
   const names: Record<string, string> = {}
   try {
     const { data, error } = await supabase.rpc(
@@ -154,15 +179,86 @@ export async function loadWikiMoveTracker(
     // Names are optional. The decision still shows the time.
   }
   if (!names[user.id]) names[user.id] = user.name
+  return names
+}
+
+export async function loadWikiMoveTracker(
+  supabase: SupabaseWikiClient,
+  user: { id: string; name: string },
+  query: WikiMoveQuery = {}
+) {
+  // The visible list is one department, in one read. A narrow id read in the
+  // same round tells the filter which teams have items. No cross-request cache:
+  // a decision has to come from this read.
+  const requestedId =
+    query.dept && DEPARTMENT_UUID.test(query.dept) ? query.dept : null
+  const [
+    departmentRows,
+    presenceRows,
+    firstItems,
+    firstEvents,
+    archivedNodes,
+    names,
+  ] = await Promise.all([
+    fetchPages<WikiMoveDepartmentOption>((from, to) =>
+      supabase
+        .from("support_directory_sections")
+        .select("id,title,sort_order")
+        .eq("kind", "department")
+        .order("sort_order", { ascending: true })
+        .order("title", { ascending: true })
+        .range(from, to)
+        .then((result) => ({
+          data: (result.data ?? []).map((row) => ({
+            id: String(row.id),
+            title: String(row.title),
+            sortOrder: Number(row.sort_order ?? 0),
+          })),
+          error: result.error,
+        }))
+    ),
+    fetchPages<{ id: string; department_id: string | null }>((from, to) =>
+      supabase
+        .from("wiki_move_items")
+        .select("id,department_id")
+        .order("id")
+        .range(from, to)
+    ),
+    itemsForDepartment(supabase, requestedId),
+    eventsForDepartment(supabase, requestedId),
+    fetchArchivedWikiNodes(supabase),
+    loadNames(supabase, user),
+  ])
+
+  const occupiedDepartmentIds = [
+    ...new Set(presenceRows.map((row) => row.department_id)),
+  ]
+  const departmentIds = departmentRows.map((department) => department.id)
+  const defaultDepartmentId = defaultWikiMoveDepartment(
+    occupiedDepartmentIds.map((departmentId) => ({ departmentId })),
+    departmentRows
+  )
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(query)) {
+    if (value) params.set(key, value)
+  }
+  const filters = parseWikiMoveFilters(params, {
+    departmentIds,
+    defaultDepartmentId,
+  })
+  const filterId = departmentIdFromFilter(filters.dept)
+  const guessedKey = requestedId ?? WIKI_MOVE_UNASSIGNED
+  let itemRows = firstItems
+  let eventRows = firstEvents
+  if (filters.dept !== guessedKey) {
+    ;[itemRows, eventRows] = await Promise.all([
+      itemsForDepartment(supabase, filterId),
+      eventsForDepartment(supabase, filterId),
+    ])
+  }
 
   const items = itemRows.map(toItem)
-  const events: WikiMoveReassignment[] = eventRows.map((row) => ({
-    eventId: row.id,
-    itemId: row.item_id,
-    fromTitle: row.from_title,
-    toDepartmentId: row.to_department_id,
-    createdAt: row.created_at,
-  }))
+  const events = toEvents(eventRows)
 
   return {
     items,
@@ -170,7 +266,11 @@ export async function loadWikiMoveTracker(
     events,
     names,
     archivedNodes: archivedNodes as WikiNodeRow[],
-    signature: wikiMoveTrackerSignature(items, events),
+    signature: `${wikiMoveTrackerSignature(items, events)}:${filters.dept}`,
     currentUserId: user.id,
+    filters,
+    departmentIds,
+    defaultDepartmentId,
+    occupiedDepartmentIds,
   }
 }

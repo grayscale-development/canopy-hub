@@ -379,7 +379,7 @@ function ReassignDialog({
         <Select value={target} onValueChange={setTarget}>
           <SelectTrigger
             id="wiki-move-team"
-            className="w-full *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1"
+            className="w-full text-left *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:flex-1 *:data-[slot=select-value]:text-left"
           >
             <SelectValue placeholder="Choose a team">
               {target

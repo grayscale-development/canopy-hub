@@ -120,6 +120,17 @@ async function openItem(page: Page, item: MoveItem) {
 }
 
 async function expectClean(page: Page, label: string) {
+  await page.evaluate(async () => {
+    const pending = document.getAnimations().filter((animation) => {
+      const timing = animation.effect?.getTiming?.()
+      return (
+        timing?.iterations !== Infinity && animation.playState !== "finished"
+      )
+    })
+    await Promise.all(
+      pending.map((animation) => animation.finished.catch(() => undefined))
+    )
+  })
   const results = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
     .analyze()
@@ -414,6 +425,46 @@ test("keeps filters in the URL across reload and back", async ({ page }) => {
   await expect(page).toHaveURL(/status=all/)
 })
 
+test("phone toasts sit below the header and above Ask Milo", async ({
+  page,
+}) => {
+  const item = (await todoItems("Training"))[4]
+  if (!item) throw new Error("Training needs a fifth unique To do item.")
+  try {
+    await signIn(page, MANAGER)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await openItem(page, item)
+    await page
+      .getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+      .click()
+    await page
+      .getByRole("dialog", { name: "Mark moved" })
+      .getByRole("button", { name: "Save" })
+      .click()
+    const toast = page
+      .locator("[data-sonner-toast]")
+      .filter({ hasText: "Marked moved" })
+    await expect(toast).toBeVisible()
+    await expect
+      .poll(async () => {
+        const toastBox = await toast.boundingBox()
+        const headerBox = await page.locator("header").boundingBox()
+        const miloBox = await page
+          .getByRole("button", { name: "Ask Milo" })
+          .boundingBox()
+        if (!toastBox || !headerBox || !miloBox) return "missing"
+        const belowHeader = toastBox.y >= headerBox.y + headerBox.height - 1
+        const aboveMilo = toastBox.y + toastBox.height <= miloBox.y + 1
+        return belowHeader && aboveMilo ? "clear" : "overlap"
+      })
+      .toBe("clear")
+    await page.getByRole("button", { name: "Undo" }).click()
+    await expect(page.getByText("Undone")).toBeVisible()
+  } finally {
+    await restoreItem(item)
+  }
+})
+
 test("list and dialogs have no serious axe violations", async ({ page }) => {
   await signIn(page, MANAGER)
   for (const viewport of [
@@ -428,6 +479,15 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
     await expect(
       page.getByRole("button", { name: /Mark moved:/ }).first()
     ).toBeVisible()
+    const bar = page.getByRole("progressbar")
+    await expect(bar).toBeVisible()
+    const barBox = await bar.boundingBox()
+    expect(barBox?.height ?? 0).toBeGreaterThanOrEqual(6)
+    const valueAlign = await page
+      .getByRole("combobox", { name: "Department" })
+      .locator("[data-slot='select-value']")
+      .evaluate((element) => getComputedStyle(element).textAlign)
+    expect(["left", "start"]).toContain(valueAlign)
     if (viewport.width === 390) {
       await expectNoHorizontalScroll(page)
       const header = page.locator("header")
