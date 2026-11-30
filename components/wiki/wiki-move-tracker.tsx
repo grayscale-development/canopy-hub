@@ -396,8 +396,10 @@ export function WikiMoveTracker({
     return next
   }
 
-  // The row and the Undo toast update before the RPC. The event id arrives
-  // afterwards and only the Undo action waits for it. A success does not refetch.
+  // The row reverts, and the same toast becomes "Undone", before the undo RPC.
+  // Sonner keeps the previous action unless this update clears it. A new toast
+  // after dismiss waits out the exit animation, so Undo stays on this id.
+  // The event id arrives afterwards. The original save does not refetch.
   function startWrite(
     snapshot: WikiMoveItemView,
     next: WikiMoveItemView,
@@ -423,7 +425,36 @@ export function WikiMoveTracker({
     }>((resolve) => {
       finish = resolve
     })
-    const toastId = toast.success(message, {
+    let toastId: string | number = ""
+    // The original save's version, once we know the undo RPC is worth calling.
+    let decided: { version: number; eventId: string } | null = null
+    function reportUndoFailure(error: unknown) {
+      toast.error(wikiMoveActionError(errorText(error)), {
+        id: toastId,
+        action: undefined,
+      })
+      showFailure(error)
+    }
+    function restoreDecidedRow(version: number, eventId: string) {
+      setData((current) => {
+        let events = current.events
+        if (extraEvent) {
+          const present = current.events.some(
+            (event) =>
+              event.eventId === eventId || event.eventId === optimisticEventId
+          )
+          if (!present) events = [{ ...extraEvent, eventId }, ...current.events]
+        }
+        return {
+          ...current,
+          items: current.items.map((item) =>
+            item.id === snapshot.id ? { ...next, version } : item
+          ),
+          events,
+        }
+      })
+    }
+    toastId = toast.success(message, {
       duration: 12000,
       action: {
         label: "Undo",
@@ -440,49 +471,53 @@ export function WikiMoveTracker({
                 )
               : current.events,
           }))
-          toast.dismiss(toastId)
-          const undoneId = toast.success("Undone")
-          const undoTask = ready.then(async (result) => {
-            if (generation.current.get(snapshot.id) !== undoGen) return
-            if (!result.ok || !result.eventId) {
-              toast.dismiss(undoneId)
-              showFailure(new Error("Could not save that change."))
-              router.refresh()
-              return
-            }
-            const supabase = createSupabaseBrowserClient()
-            const { data: nextVersion, error } = await supabase.rpc(
-              "wiki_move_undo",
-              {
-                p_item_id: snapshot.id,
-                p_event_id: result.eventId,
-                p_expected_version: result.version,
-              }
-            )
-            const restored = versionFrom(nextVersion)
-            if (error || restored === null) {
-              throw error ?? new Error("Could not save that change.")
-            }
-            if (generation.current.get(snapshot.id) !== undoGen) return
-            setData((current) => ({
-              ...current,
-              items: current.items.map((item) =>
-                item.id === snapshot.id
-                  ? { ...snapshot, version: restored }
-                  : item
-              ),
-            }))
-            // Department changes remount the list from the server. Refresh so
-            // an undo started on the previous department drops the row there.
-            router.refresh()
+          toast.success("Undone", {
+            id: toastId,
+            duration: 4000,
+            action: undefined,
           })
+          const undoTask = ready
+            .then(async (result) => {
+              if (generation.current.get(snapshot.id) !== undoGen) return
+              if (!result.ok || !result.eventId) {
+                reportUndoFailure(new Error("Could not save that change."))
+                router.refresh()
+                return
+              }
+              decided = { version: result.version, eventId: result.eventId }
+              const supabase = createSupabaseBrowserClient()
+              const { data: nextVersion, error } = await supabase.rpc(
+                "wiki_move_undo",
+                {
+                  p_item_id: snapshot.id,
+                  p_event_id: result.eventId,
+                  p_expected_version: result.version,
+                }
+              )
+              const restored = versionFrom(nextVersion)
+              if (generation.current.get(snapshot.id) !== undoGen) return
+              if (error || restored === null) {
+                throw error ?? new Error("Could not save that change.")
+              }
+              setData((current) => ({
+                ...current,
+                items: current.items.map((item) =>
+                  item.id === snapshot.id
+                    ? { ...snapshot, version: restored }
+                    : item
+                ),
+              }))
+              // Department changes remount the list from the server. Refresh so
+              // an undo started on the previous department drops the row there.
+              router.refresh()
+            })
+            .catch((error: unknown) => {
+              if (generation.current.get(snapshot.id) !== undoGen) return
+              if (decided) restoreDecidedRow(decided.version, decided.eventId)
+              reportUndoFailure(error)
+            })
           hold(snapshot.id, undoTask)
           trackCommit(undoTask)
-          void undoTask.catch((error: unknown) => {
-            if (generation.current.get(snapshot.id) !== undoGen) return
-            toast.dismiss(undoneId)
-            showFailure(error)
-          })
         },
       },
     })

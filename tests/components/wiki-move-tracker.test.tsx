@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
@@ -8,22 +8,32 @@ import { toast } from "sonner"
 const supabaseState = vi.hoisted(() => ({
   settled: false,
   error: null as { message: string } | null,
+  undoError: null as { message: string } | null,
   release: () => undefined as void,
 }))
 
 vi.mock("sonner", () => ({
   toast: {
     success: vi.fn(() => "toast-1"),
+    error: vi.fn(() => "toast-1"),
     dismiss: vi.fn(),
   },
 }))
 
 vi.mock("@/lib/supabase/client", () => ({
   createSupabaseBrowserClient: () => ({
-    rpc: () =>
+    rpc: (name: string) =>
       new Promise((resolve) => {
         supabaseState.release = () => {
           supabaseState.settled = true
+          if (name === "wiki_move_undo") {
+            resolve(
+              supabaseState.undoError
+                ? { data: null, error: supabaseState.undoError }
+                : { data: 1, error: null }
+            )
+            return
+          }
           resolve(
             supabaseState.error
               ? { data: null, error: supabaseState.error }
@@ -58,9 +68,27 @@ afterEach(() => {
   cleanup()
   supabaseState.settled = false
   supabaseState.error = null
+  supabaseState.undoError = null
   supabaseState.release = () => undefined
   vi.clearAllMocks()
 })
+
+function clickUndo() {
+  const options = vi.mocked(toast.success).mock.calls[0]?.[1]
+  const action = options?.action
+  if (
+    !action ||
+    typeof action !== "object" ||
+    !("onClick" in action) ||
+    typeof action.onClick !== "function"
+  ) {
+    throw new Error("Undo action missing")
+  }
+  act(() => {
+    action.onClick({} as never)
+  })
+  return vi.mocked(toast.success).mock.results[0]?.value
+}
 
 function node(
   id: string,
@@ -234,6 +262,56 @@ describe("wiki move tracker", () => {
     expect(supabaseState.settled).toBe(false)
     supabaseState.release()
     await waitFor(() => expect(supabaseState.settled).toBe(true))
+  })
+
+  it("updates the same toast in place when Undo is clicked", async () => {
+    const user = userEvent.setup()
+    renderTracker([row()])
+    await user.click(
+      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+    )
+    await user.click(screen.getByRole("button", { name: "Save" }))
+
+    const toastId = clickUndo()
+    expect(toast.dismiss).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenLastCalledWith(
+      "Undone",
+      expect.objectContaining({ id: toastId })
+    )
+    expect(
+      vi.mocked(toast.success).mock.calls.at(-1)?.[1]?.action
+    ).toBeUndefined()
+    expect(
+      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+    ).toBeVisible()
+    expect(supabaseState.settled).toBe(false)
+  })
+
+  it("puts the row back when the undo RPC fails", async () => {
+    const user = userEvent.setup()
+    renderTracker([row()])
+    await user.click(
+      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+    )
+    await user.click(screen.getByRole("button", { name: "Save" }))
+    const toastId = clickUndo()
+    const decideRelease = supabaseState.release
+    supabaseState.undoError = { message: "nope" }
+    decideRelease()
+    await waitFor(() => expect(supabaseState.release).not.toBe(decideRelease))
+    supabaseState.release()
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Could not save that change. Refresh and try again."
+    )
+    expect(
+      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+    ).toBeNull()
+    expect(toast.dismiss).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith(
+      "Could not save that change. Refresh and try again.",
+      expect.objectContaining({ id: toastId, action: undefined })
+    )
   })
 
   it("restores the row when the save fails", async () => {
