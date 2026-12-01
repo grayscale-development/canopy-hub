@@ -3,24 +3,25 @@ import { describe, expect, it } from "vitest"
 import { isAllowedWikiMoveUrl } from "@/lib/wiki-move"
 import type { WikiNodeRow } from "@/lib/wiki"
 import {
-  buildWikiMoveCsv,
-  escapeCsvCell,
-  formatUnreadableProgressNote,
   formatWikiMoveProgress,
   isRecentlyMovedIn,
   latestMoveIn,
   parseWikiMoveFilters,
+  readWikiMoveFilterPicks,
   resolvePastedHubPage,
+  resolveWikiMoveFilters,
   defaultWikiMoveDepartment,
-  wikiMoveCsvDocument,
-  wikiMoveCsvFilename,
+  usableWikiMoveDepartment,
   wikiMoveDepartmentFilterOptions,
   wikiMoveExternalHref,
+  wikiMoveFilterStorageKey,
   wikiMoveItemVisible,
   wikiMoveProgressFor,
   wikiMoveSearchHref,
   wikiMoveTrackerSignature,
+  WIKI_MOVE_ALL_DEPARTMENTS,
   WIKI_MOVE_RECENT_MS,
+  WIKI_MOVE_UNASSIGNED,
   type WikiMoveItemView,
   type WikiMoveReassignment,
 } from "@/lib/wiki-move-view"
@@ -106,25 +107,22 @@ const nodes = [
 describe("wiki move URL filters", () => {
   const options = {
     departmentIds: ["dept-training", "dept-hr"],
-    defaultDepartmentId: "unassigned",
   }
 
-  it("defaults source to all and status to to do", () => {
+  it("defaults department and status to all", () => {
     expect(parseWikiMoveFilters(new URLSearchParams(), options)).toEqual({
-      dept: "unassigned",
-      source: "all",
-      status: "todo",
+      dept: WIKI_MOVE_ALL_DEPARTMENTS,
+      status: "all",
       q: "",
     })
   })
 
-  it("keeps a known department, source, status, and search", () => {
+  it("keeps a known department, status, and search, and ignores source", () => {
     const params = new URLSearchParams(
       "dept=dept-training&source=reverse_wiki&status=recent&q=%20Logo%20"
     )
     expect(parseWikiMoveFilters(params, options)).toEqual({
       dept: "dept-training",
-      source: "reverse_wiki",
       status: "recent",
       q: "Logo",
     })
@@ -135,32 +133,140 @@ describe("wiki move URL filters", () => {
       "dept=nope&source=blog&status=later&q=ok"
     )
     expect(parseWikiMoveFilters(params, options)).toMatchObject({
-      dept: "unassigned",
-      source: "all",
-      status: "todo",
+      dept: WIKI_MOVE_ALL_DEPARTMENTS,
+      status: "all",
       q: "ok",
     })
   })
 
-  it("builds a shareable href and omits default source and status", () => {
+  it("keeps dept=all in the URL and omits the default all status", () => {
+    expect(
+      parseWikiMoveFilters(new URLSearchParams("dept=all"), options)
+    ).toMatchObject({ dept: WIKI_MOVE_ALL_DEPARTMENTS, status: "all" })
+    expect(
+      wikiMoveSearchHref({
+        dept: WIKI_MOVE_ALL_DEPARTMENTS,
+        status: "all",
+        q: "",
+      })
+    ).toBe("/wiki/move?dept=all")
+    expect(
+      wikiMoveSearchHref({
+        dept: WIKI_MOVE_ALL_DEPARTMENTS,
+        status: "todo",
+        q: "",
+      })
+    ).toBe("/wiki/move?dept=all&status=todo")
+  })
+
+  it("builds a shareable href, omits default status, and never writes source", () => {
     expect(
       wikiMoveSearchHref({
         dept: "dept-hr",
-        source: "all",
-        status: "todo",
+        status: "all",
         q: "",
       })
     ).toBe("/wiki/move?dept=dept-hr")
     expect(
       wikiMoveSearchHref({
+        dept: "dept-hr",
+        status: "todo",
+        q: "",
+      })
+    ).toBe("/wiki/move?dept=dept-hr&status=todo")
+    expect(
+      wikiMoveSearchHref({
         dept: "unassigned",
-        source: "canva_marketing",
         status: "done",
         q: "flyers",
       })
-    ).toBe(
-      "/wiki/move?dept=unassigned&source=canva_marketing&status=done&q=flyers"
+    ).toBe("/wiki/move?dept=unassigned&status=done&q=flyers")
+  })
+})
+
+describe("wiki move saved filter picks", () => {
+  const options = {
+    departmentIds: ["dept-training", "dept-hr"],
+    occupiedDepartmentIds: ["dept-training", "dept-hr", null],
+  }
+
+  it("keys storage per user and skips a missing user id", () => {
+    expect(wikiMoveFilterStorageKey("user-1")).toBe("wiki-move-filters:user-1")
+    expect(wikiMoveFilterStorageKey("")).toBeNull()
+    expect(wikiMoveFilterStorageKey("   ")).toBeNull()
+  })
+
+  it("reads valid picks and rejects bad payloads", () => {
+    expect(
+      readWikiMoveFilterPicks(
+        JSON.stringify({ dept: "unassigned", status: "todo" })
+      )
+    ).toEqual({ dept: "unassigned", status: "todo" })
+    expect(readWikiMoveFilterPicks(null)).toBeNull()
+    expect(readWikiMoveFilterPicks("{")).toBeNull()
+    expect(
+      readWikiMoveFilterPicks(JSON.stringify({ dept: "", status: "todo" }))
+    ).toBeNull()
+    expect(
+      readWikiMoveFilterPicks(
+        JSON.stringify({ dept: "unassigned", status: "later" })
+      )
+    ).toBeNull()
+  })
+
+  it("falls back to All when a department is gone or empty", () => {
+    expect(
+      usableWikiMoveDepartment("dept-gone", options)
+    ).toBe(WIKI_MOVE_ALL_DEPARTMENTS)
+    expect(
+      usableWikiMoveDepartment("dept-training", {
+        departmentIds: ["dept-training"],
+        occupiedDepartmentIds: ["dept-hr"],
+      })
+    ).toBe(WIKI_MOVE_ALL_DEPARTMENTS)
+    expect(
+      usableWikiMoveDepartment(WIKI_MOVE_UNASSIGNED, {
+        departmentIds: ["dept-hr"],
+        occupiedDepartmentIds: ["dept-hr"],
+      })
+    ).toBe(WIKI_MOVE_ALL_DEPARTMENTS)
+    expect(usableWikiMoveDepartment("dept-hr", options)).toBe("dept-hr")
+    expect(usableWikiMoveDepartment(WIKI_MOVE_UNASSIGNED, options)).toBe(
+      WIKI_MOVE_UNASSIGNED
     )
+  })
+
+  it("lets an explicit URL param win over saved picks", () => {
+    const saved = { dept: "dept-hr", status: "done" as const }
+    expect(
+      resolveWikiMoveFilters(new URLSearchParams("dept=dept-training&status=todo"), {
+        ...options,
+        saved,
+      })
+    ).toEqual({ dept: "dept-training", status: "todo", q: "" })
+    expect(
+      resolveWikiMoveFilters(new URLSearchParams("dept=dept-training"), {
+        ...options,
+        saved,
+      })
+    ).toEqual({ dept: "dept-training", status: "done", q: "" })
+    expect(
+      resolveWikiMoveFilters(new URLSearchParams(), {
+        ...options,
+        saved,
+      })
+    ).toEqual({ dept: "dept-hr", status: "done", q: "" })
+    expect(
+      resolveWikiMoveFilters(new URLSearchParams(), {
+        ...options,
+        saved: { dept: "dept-gone", status: "todo" },
+      })
+    ).toEqual({ dept: WIKI_MOVE_ALL_DEPARTMENTS, status: "todo", q: "" })
+    expect(resolveWikiMoveFilters(new URLSearchParams(), options)).toEqual({
+      dept: WIKI_MOVE_ALL_DEPARTMENTS,
+      status: "all",
+      q: "",
+    })
   })
 })
 
@@ -207,7 +313,6 @@ describe("wiki move progress", () => {
   it("counts decided items and leaves unreadable folders out of the total", () => {
     const progress = wikiMoveProgressFor(rows, {
       dept: "dept-training",
-      source: "all",
     })
     expect(progress).toEqual({
       total: 4,
@@ -217,22 +322,10 @@ describe("wiki move progress", () => {
       unreadable: 1,
     })
     expect(formatWikiMoveProgress(progress)).toBe(
-      "3 of 4 items done · 2 moved · 1 not needed"
+      "3 of 4 items done · 2 transferred · 1 not needed"
     )
-    expect(formatUnreadableProgressNote(progress.unreadable)).toMatch(
-      /1 folder with an unknown size is not included/
-    )
-    expect(formatUnreadableProgressNote(0)).toBeNull()
   })
 
-  it("respects the source filter", () => {
-    expect(
-      wikiMoveProgressFor(rows, {
-        dept: "dept-training",
-        source: "canva_marketing",
-      })
-    ).toMatchObject({ total: 1, moved: 1, done: 1 })
-  })
 })
 
 describe("wiki move list rules", () => {
@@ -246,7 +339,6 @@ describe("wiki move list rules", () => {
     })
     const filters = {
       dept: "dept-training",
-      source: "all" as const,
       status: "todo" as const,
       q: "",
     }
@@ -275,12 +367,14 @@ describe("wiki move list rules", () => {
     expect(
       wikiMoveDepartmentFilterOptions(rows, departments, "dept-training")
     ).toEqual([
+      { id: "all", title: "All departments" },
       { id: "unassigned", title: "Unassigned" },
       { id: "dept-training", title: "Training" },
     ])
     expect(
       wikiMoveDepartmentFilterOptions([item()], departments, "dept-hr")
     ).toEqual([
+      { id: "all", title: "All departments" },
       { id: "dept-hr", title: "Human Resources" },
       { id: "dept-training", title: "Training" },
     ])
@@ -313,7 +407,7 @@ describe("wiki move list rules", () => {
     expect(
       wikiMoveItemVisible(
         row,
-        { dept: "dept-hr", source: "all", status: "recent", q: "" },
+        { dept: "dept-hr", status: "recent", q: "" },
         recent,
         NOW
       )
@@ -321,7 +415,7 @@ describe("wiki move list rules", () => {
     expect(
       wikiMoveItemVisible(
         row,
-        { dept: "dept-training", source: "all", status: "recent", q: "" },
+        { dept: "dept-training", status: "recent", q: "" },
         recent,
         NOW
       )
@@ -329,60 +423,42 @@ describe("wiki move list rules", () => {
   })
 })
 
-describe("wiki move CSV", () => {
-  it("prefixes formula triggers and quotes special characters", () => {
-    expect(escapeCsvCell("=1+1")).toBe("'=1+1")
-    expect(escapeCsvCell("+1")).toBe("'+1")
-    expect(escapeCsvCell("-1")).toBe("'-1")
-    expect(escapeCsvCell("@cmd")).toBe("'@cmd")
-    expect(escapeCsvCell("\tcmd")).toBe("'\tcmd")
-    // CR is both a formula trigger and a record separator, so the cell is quoted.
-    expect(escapeCsvCell("\rcmd")).toBe('"' + "'\rcmd" + '"')
-    expect(escapeCsvCell('say "hi", friend')).toBe('"say ""hi"", friend"')
-    expect(escapeCsvCell("=1,2")).toBe(`"'=1,2"`)
-    expect(escapeCsvCell(" =1+1")).toBe("' =1+1")
-    expect(escapeCsvCell("\n=1+1")).toBe('"\'\n=1+1"')
-    expect(escapeCsvCell("Funding checklist")).toBe("Funding checklist")
+  it("shows every department in All and keeps a sent item visible", () => {
+    const training = item()
+    const unassigned = item({
+      id: "open",
+      departmentId: null,
+      departmentTitle: null,
+    })
+    const hr = item({
+      id: "hr",
+      departmentId: "dept-hr",
+      departmentTitle: "Human Resources",
+    })
+    const filters = {
+      dept: WIKI_MOVE_ALL_DEPARTMENTS,
+      status: "todo" as const,
+      q: "",
+    }
+    expect(wikiMoveItemVisible(training, filters, null, NOW)).toBe(true)
+    expect(wikiMoveItemVisible(unassigned, filters, null, NOW)).toBe(true)
+    expect(wikiMoveItemVisible(hr, filters, null, NOW)).toBe(true)
+    const sent = { ...training, departmentId: "dept-hr", departmentTitle: "Human Resources" }
+    expect(wikiMoveItemVisible(sent, filters, null, NOW)).toBe(true)
+    expect(
+      wikiMoveProgressFor([training, unassigned, hr, item({ id: "done", status: "moved" })], {
+        dept: WIKI_MOVE_ALL_DEPARTMENTS,
+      })
+    ).toEqual({ total: 4, done: 1, moved: 1, notNeeded: 0, unreadable: 0 })
+  })
+
+  it("changes the tracker signature when a title or flag changes", () => {
     const before = item()
     const after = item({ title: "Renamed checklist", needsRecheck: true })
     expect(wikiMoveTrackerSignature([before], [])).not.toBe(
       wikiMoveTrackerSignature([after], [])
     )
-    expect(
-      buildWikiMoveCsv([
-        ["item", "url"],
-        ["=1+1", "a,b"],
-      ])
-    ).toBe('item,url\r\n\'=1+1,"a,b"')
   })
-
-  it("exports the filtered rows with escaped titles", () => {
-    const dangerous = item({
-      id: "danger",
-      title: "=1+1",
-      url: "https://drive.google.com/file/d/danger/view",
-      status: "not_needed",
-      reason: "other",
-      decisionNote: "note, with comma",
-      decidedBy: "user-1",
-      decidedAt: "2026-11-30T18:00:00.000Z",
-    })
-    const csv = wikiMoveCsvDocument([dangerous], [], {
-      departments: [{ id: "dept-training", title: "Training" }],
-      names: { "user-1": "Ada" },
-      hubPages: {},
-    })
-    expect(
-      csv.startsWith("item,url,department,status,reason,note,Hub page")
-    ).toBe(true)
-    expect(csv).toContain("'=1+1")
-    expect(csv).toContain('"note, with comma"')
-    expect(csv).toContain("Other")
-    expect(wikiMoveCsvFilename("Third-Party / Specialist", new Date(NOW))).toBe(
-      "wiki-move-third-party-specialist-2026-11-30.csv"
-    )
-  })
-})
 
 describe("pasted Hub URLs", () => {
   it("accepts a same-origin wiki page and rejects the rest", () => {

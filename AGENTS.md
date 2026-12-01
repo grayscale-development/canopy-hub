@@ -35,6 +35,8 @@ From the wiki move tracker review. Apply these on the next similar change.
 - An optimistic row has to match the RPC. Sending to Unassigned clears `department_title_snapshot`.
 - Page a PostgREST read with a unique order (`created_at`, `id`). `created_at` alone can skip or repeat rows past 1,000.
 - Re-check an external href against the allowlist on the client. A database check is not enough for the rendered link.
+- Persist filter picks under `wiki-move-filters:<userId>`. Skip read and write when the user id is missing or blank so we do not share a `wiki-move-filters:` key. Treat bad JSON, missing fields, and an unknown status as no saved picks. Catch quota and private-mode errors so storage cannot break the page.
+- When changing a filter default, update every parse path. A leftover occupancy fallback (`defaultDepartmentId`) on popstate or an empty URL will quietly restore Unassigned after the page default has moved to All.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

@@ -22,8 +22,6 @@ loadEnvFile(path.resolve(process.cwd(), ".env.local"))
 const MANAGER = "wiki-manager@canopy.test"
 const STANDARD = "standard@canopy.test"
 const SCREENSHOT_DIR = "/Users/zach/git-other/wiki-move-screens/local"
-const FORMULA_URL = "https://drive.google.com/file/d/wiki-move-e2e-formula/view"
-
 type MoveItem = {
   id: string
   title: string
@@ -115,7 +113,7 @@ async function openItem(page: Page, item: MoveItem) {
   const dept = item.department_id ?? "unassigned"
   await openMove(page, `dept=${dept}&q=${encodeURIComponent(item.title)}`)
   await expect(
-    page.getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+    page.getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
   ).toBeVisible()
 }
 
@@ -179,10 +177,14 @@ test("wiki managers see the page and the header link", async ({ page }) => {
     page.getByRole("heading", { name: "Wiki move", level: 1 })
   ).toBeVisible()
   await expect(
+    page.getByText(/of \d+ items done · \d+ transferred · \d+ not needed/)
+  ).toBeVisible()
+  await expect(
     page.getByText(
       "Open each item, then mark it moved, not needed, or send it to the right team."
     )
-  ).toBeVisible()
+  ).toHaveCount(0)
+  await expect(page.getByRole("progressbar")).toHaveCount(0)
   await expect(
     page.getByRole("navigation").getByText("Wiki move")
   ).toBeVisible()
@@ -206,7 +208,7 @@ test("users without wiki.manage cannot open the page or see the link", async ({
     })
   ).toBeVisible()
   await expect(page.getByRole("link", { name: "Wiki move" })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: /Mark moved:/ })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /Mark transferred:/ })).toHaveCount(0)
 })
 
 test("marks an item moved and undoes it", async ({ page }) => {
@@ -216,15 +218,15 @@ test("marks an item moved and undoes it", async ({ page }) => {
     await signIn(page, MANAGER)
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
       .click()
-    const dialog = page.getByRole("dialog", { name: "Mark moved" })
+    const dialog = page.getByRole("dialog", { name: "Mark transferred" })
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled()
     await dialog.getByRole("button", { name: "Save" }).click()
-    await expect(page.getByText("Marked moved")).toBeVisible()
+    await expect(page.getByText("Marked transferred")).toBeVisible()
     await expect(
       page.getByRole("button", {
-        name: `Mark moved: ${item.title}`,
+        name: `Mark transferred: ${item.title}`,
         exact: true,
       })
     ).toHaveCount(0)
@@ -232,7 +234,7 @@ test("marks an item moved and undoes it", async ({ page }) => {
     await expect(page.getByText("Undone")).toBeVisible()
     await expect(
       page.getByRole("button", {
-        name: `Mark moved: ${item.title}`,
+        name: `Mark transferred: ${item.title}`,
         exact: true,
       })
     ).toBeVisible()
@@ -274,7 +276,7 @@ test("requires a note when Not needed is Other", async ({ page }) => {
   }
 })
 
-test("sending an item shows Moved from on the receiving team", async ({
+test("sending an item shows Transferred from on the receiving team", async ({
   page,
 }) => {
   const item = (await todoItems("Training"))[2]
@@ -300,12 +302,12 @@ test("sending an item shows Moved from on the receiving team", async ({
       .getByRole("option", { name: "Human Resources", exact: true })
       .click()
     await page.getByRole("combobox", { name: "Status" }).click()
-    await page.getByRole("option", { name: "Recently moved in" }).click()
-    await expect(page.getByText(/Moved from Training/)).toBeVisible()
+    await page.getByRole("option", { name: "Recently transferred in" }).click()
+    await expect(page.getByText(/Transferred from Training/)).toBeVisible()
     await expect(page).toHaveURL(/status=recent/)
     await page.getByRole("button", { name: "Undo" }).click()
     await expect(page.getByText("Undone")).toBeVisible()
-    await expect(page.getByText(/Moved from Training/)).toHaveCount(0)
+    await expect(page.getByText(/Transferred from Training/)).toHaveCount(0)
   } finally {
     await restoreItem(item)
   }
@@ -320,13 +322,13 @@ test("a stale version tells the manager to use Change", async ({ page }) => {
     await openItem(page, item)
     await openItem(other, item)
     await page
-      .getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark moved" })
+      .getByRole("dialog", { name: "Mark transferred" })
       .getByRole("button", { name: "Save" })
       .click()
-    await expect(page.getByText("Marked moved")).toBeVisible()
+    await expect(page.getByText("Marked transferred")).toBeVisible()
     await other
       .getByRole("button", { name: `Not needed: ${item.title}`, exact: true })
       .click()
@@ -346,60 +348,6 @@ test("a stale version tells the manager to use Change", async ({ page }) => {
   }
 })
 
-test("exports the current filter and escapes formula text", async ({
-  page,
-}) => {
-  const dept = await departmentId("Training")
-  const inserted = await supabase()
-    .from("wiki_move_items")
-    .insert({
-      source_key: `e2e-formula-${Date.now()}`,
-      source: "training_wiki",
-      title: "=1+1",
-      url: FORMULA_URL,
-      item_type: "gdrive_file",
-      old_pages: ["E2E"],
-      department_id: dept,
-      department_title_snapshot: "Training",
-      department_source: "seed",
-      status: "todo",
-    })
-    .select("id")
-    .single()
-  if (inserted.error || !inserted.data?.id) {
-    throw new Error("Could not insert the CSV fixture.")
-  }
-  try {
-    await signIn(page, MANAGER)
-    await openMove(page, `dept=${dept}&q=${encodeURIComponent("=1+1")}`)
-    await expect(page.getByText("=1+1", { exact: true })).toBeVisible()
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      page.getByRole("button", { name: "Export CSV" }).click(),
-    ])
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "America/Phoenix",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date())
-    const year = parts.find((part) => part.type === "year")?.value
-    const month = parts.find((part) => part.type === "month")?.value
-    const day = parts.find((part) => part.type === "day")?.value
-    expect(download.suggestedFilename()).toBe(
-      `wiki-move-training-${year}-${month}-${day}.csv`
-    )
-    const file = await download.path()
-    expect(file).toBeTruthy()
-    const csv = fs.readFileSync(file!, "utf8")
-    expect(csv.startsWith("item,url,department")).toBe(true)
-    expect(csv).toContain("'=1+1")
-    expect(csv).not.toContain("\n=1+1")
-  } finally {
-    await supabase().from("wiki_move_items").delete().eq("id", inserted.data.id)
-  }
-})
-
 test("keeps filters in the URL across reload and back", async ({ page }) => {
   const dept = await departmentId("Training")
   await signIn(page, MANAGER)
@@ -407,22 +355,25 @@ test("keeps filters in the URL across reload and back", async ({ page }) => {
     page,
     `dept=${dept}&source=reverse_wiki&status=all&q=filter-check`
   )
-  await expect(page.getByRole("combobox", { name: "Source" })).toHaveText(
-    "Reverse wiki"
-  )
+  await expect(page.getByRole("combobox", { name: "Source" })).toHaveCount(0)
   await expect(page.getByRole("combobox", { name: "Status" })).toHaveText("All")
   await expect(page.getByLabel("Search")).toHaveValue("filter-check")
+  // Old source params are dropped so they cannot keep filtering the list.
+  await expect(page).not.toHaveURL(/source=/)
+  // Status All is the default, so it is omitted from the URL.
+  await expect(page).not.toHaveURL(/status=/)
   await page.reload()
-  await expect(page).toHaveURL(/source=reverse_wiki/)
-  await expect(page).toHaveURL(/status=all/)
+  await expect(page).not.toHaveURL(/source=/)
+  await expect(page).not.toHaveURL(/status=/)
   await expect(page).toHaveURL(/q=filter-check/)
+  await expect(page.getByRole("combobox", { name: "Status" })).toHaveText("All")
   await expect(page.getByLabel("Search")).toHaveValue("filter-check")
   await page.getByRole("combobox", { name: "Status" }).click()
   await page.getByRole("option", { name: "To do", exact: true }).click()
-  await expect(page).not.toHaveURL(/status=/)
+  await expect(page).toHaveURL(/status=todo/)
   await page.goBack()
   await expect(page.getByRole("combobox", { name: "Status" })).toHaveText("All")
-  await expect(page).toHaveURL(/status=all/)
+  await expect(page).not.toHaveURL(/status=/)
 })
 
 test("phone toasts sit below the header and above Ask Milo", async ({
@@ -435,15 +386,15 @@ test("phone toasts sit below the header and above Ask Milo", async ({
     await page.setViewportSize({ width: 390, height: 844 })
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark moved" })
+      .getByRole("dialog", { name: "Mark transferred" })
       .getByRole("button", { name: "Save" })
       .click()
     const toast = page
       .locator("[data-sonner-toast]")
-      .filter({ hasText: "Marked moved" })
+      .filter({ hasText: "Marked transferred" })
     await expect(toast).toBeVisible()
     await expect
       .poll(async () => {
@@ -477,12 +428,10 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
     })
     await openMove(page)
     await expect(
-      page.getByRole("button", { name: /Mark moved:/ }).first()
+      page.getByRole("button", { name: /Mark transferred:/ }).first()
     ).toBeVisible()
-    const bar = page.getByRole("progressbar")
-    await expect(bar).toBeVisible()
-    const barBox = await bar.boundingBox()
-    expect(barBox?.height ?? 0).toBeGreaterThanOrEqual(6)
+    await expect(page.locator("#wiki-move-progress")).toBeVisible()
+    await expect(page.getByRole("progressbar")).toHaveCount(0)
     const valueAlign = await page
       .getByRole("combobox", { name: "Department" })
       .locator("[data-slot='select-value']")
@@ -502,7 +451,7 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
       )
       expect(await crumb.innerText()).toBe("Wiki move")
       const box = await page
-        .getByRole("button", { name: /Mark moved:/ })
+        .getByRole("button", { name: /Mark transferred:/ })
         .first()
         .boundingBox()
       expect(box?.width ?? 0).toBeGreaterThanOrEqual(39)
@@ -531,7 +480,7 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
       await expect(page.getByRole("dialog")).toHaveCount(0)
     }
 
-    await openDialog(/Mark moved:/, "Mark moved")
+    await openDialog(/Mark transferred:/, "Mark transferred")
     await openDialog(/Not needed:/, "Not needed")
     await openDialog(/Send to another team:/, "Send to another team")
   }
@@ -549,16 +498,16 @@ test("captures desktop and phone review screenshots", async ({ page }) => {
     await signIn(page, MANAGER)
     await openMove(page)
     await expect(
-      page.getByRole("button", { name: /Mark moved:/ }).first()
+      page.getByRole("button", { name: /Mark transferred:/ }).first()
     ).toBeVisible()
     await capture(page, "default-list")
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page
-      .getByRole("button", { name: /Mark moved:/ })
+      .getByRole("button", { name: /Mark transferred:/ })
       .first()
       .click()
-    await expect(page.getByRole("dialog", { name: "Mark moved" })).toBeVisible()
+    await expect(page.getByRole("dialog", { name: "Mark transferred" })).toBeVisible()
     await capture(page, "dialog-moved")
     await page.keyboard.press("Escape")
 
@@ -592,17 +541,17 @@ test("captures desktop and phone review screenshots", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark moved: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark moved" })
+      .getByRole("dialog", { name: "Mark transferred" })
       .getByRole("button", { name: "Save" })
       .click()
-    await expect(page.getByText("Marked moved")).toBeVisible()
+    await expect(page.getByText("Marked transferred")).toBeVisible()
     await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await capture(page, "toast-undo")
-    await expect(page.getByText("Marked moved")).toBeHidden({ timeout: 20_000 })
+    await expect(page.getByText("Marked transferred")).toBeHidden({ timeout: 20_000 })
     await page.getByRole("combobox", { name: "Status" }).click()
     await page.getByRole("option", { name: "Done", exact: true }).click()
     await expect(
@@ -631,8 +580,8 @@ test("captures desktop and phone review screenshots", async ({ page }) => {
       .getByRole("option", { name: "Human Resources", exact: true })
       .click()
     await page.getByRole("combobox", { name: "Status" }).click()
-    await page.getByRole("option", { name: "Recently moved in" }).click()
-    await expect(page.getByText(/Moved from Training/)).toBeVisible()
+    await page.getByRole("option", { name: "Recently transferred in" }).click()
+    await expect(page.getByText(/Transferred from Training/)).toBeVisible()
     await capture(page, "recently-moved-in")
   } finally {
     await restoreItem(item)

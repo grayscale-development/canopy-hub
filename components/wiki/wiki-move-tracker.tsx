@@ -50,17 +50,18 @@ import {
 import { buildNumericWikiPath } from "@/lib/wiki-paths"
 import type { WikiMoveReason } from "@/lib/wiki-move"
 import {
-  formatUnreadableProgressNote,
   formatWikiMoveDate,
   formatWikiMoveProgress,
   groupWikiMoveItems,
   parseWikiMoveFilters,
+  readWikiMoveFilterPicks,
+  resolveWikiMoveFilters,
+  serializeWikiMoveFilterPicks,
   wikiMoveActionError,
-  wikiMoveCsvDocument,
-  wikiMoveCsvFilename,
   wikiMoveDepartmentFilterOptions,
   wikiMoveDepartmentLabel,
   wikiMoveExternalHref,
+  wikiMoveFilterStorageKey,
   wikiMoveItemVisible,
   wikiMoveMetaLine,
   wikiMoveProgressFor,
@@ -74,18 +75,11 @@ import {
   type WikiMoveReassignment,
 } from "@/lib/wiki-move-view"
 
-const SOURCE_OPTIONS = [
-  { value: "all", label: "All sources" },
-  { value: "training_wiki", label: "Training wiki" },
-  { value: "canva_marketing", label: "Canva marketing" },
-  { value: "reverse_wiki", label: "Reverse wiki" },
-] as const
-
 const STATUS_OPTIONS = [
+  { value: "all", label: "All" },
   { value: "todo", label: "To do" },
   { value: "done", label: "Done" },
-  { value: "recent", label: "Recently moved in" },
-  { value: "all", label: "All" },
+  { value: "recent", label: "Recently transferred in" },
 ] as const
 
 function errorText(error: unknown) {
@@ -128,7 +122,7 @@ function TypeIcon({ itemType }: { itemType: string }) {
                     : File
   return (
     <Icon
-      className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+      className="size-4 shrink-0 text-muted-foreground"
       aria-hidden
     />
   )
@@ -139,6 +133,30 @@ function markOpener(event: React.MouseEvent<HTMLButtonElement>) {
     .querySelectorAll<HTMLElement>("[data-wiki-move-opener]")
     .forEach((element) => element.removeAttribute("data-wiki-move-opener"))
   event.currentTarget.setAttribute("data-wiki-move-opener", "true")
+}
+
+
+function readStoredPicks(userId: string) {
+  const key = wikiMoveFilterStorageKey(userId)
+  if (!key) return null
+  try {
+    return readWikiMoveFilterPicks(window.localStorage.getItem(key))
+  } catch {
+    return null
+  }
+}
+
+function writeStoredPicks(userId: string, next: WikiMoveFilters) {
+  const key = wikiMoveFilterStorageKey(userId)
+  if (!key) return
+  try {
+    window.localStorage.setItem(
+      key,
+      serializeWikiMoveFilterPicks({ dept: next.dept, status: next.status })
+    )
+  } catch {
+    // Private mode or a full quota should not break the page.
+  }
 }
 
 export function WikiMoveTracker({
@@ -152,7 +170,6 @@ export function WikiMoveTracker({
   signature,
   currentUserId,
   departmentIds,
-  defaultDepartmentId,
   occupiedDepartmentIds,
 }: {
   initialFilters: WikiMoveFilters
@@ -201,25 +218,52 @@ export function WikiMoveTracker({
   const navToken = React.useRef(0)
   const departmentIdsKey = departmentIds.join("\n")
 
-  React.useEffect(() => {
-    const href = wikiMoveSearchHref(filters)
-    const current = `${window.location.pathname}${window.location.search}`
-    if (current !== href) window.history.replaceState(null, "", href)
-    // Canonicalize the shareable URL once. Later edits push their own history.
+  React.useLayoutEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const hasDept = Boolean(params.get("dept")?.trim())
+    const hasStatus = Boolean(params.get("status")?.trim())
+    const saved = readStoredPicks(currentUserId)
+    const current = filtersRef.current
+    const next =
+      hasDept || hasStatus || saved
+        ? resolveWikiMoveFilters(params, {
+            departmentIds,
+            occupiedDepartmentIds,
+            saved,
+            q: current.q,
+          })
+        : current
+    filtersRef.current = next
+    if (
+      next.dept !== current.dept ||
+      next.status !== current.status ||
+      next.q !== current.q
+    ) {
+      setFilters(next)
+    }
+    writeStoredPicks(currentUserId, next)
+    const href = wikiMoveSearchHref(next)
+    const location = `${window.location.pathname}${window.location.search}`
+    if (location !== href) window.history.replaceState(null, "", href)
+    if (next.dept !== initialFilters.dept) {
+      router.replace(href)
+    }
+    // URL params win, then saved picks, then the current (server) filters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   React.useEffect(() => {
     function onPop() {
       const params = new URLSearchParams(window.location.search)
-      const next = parseFromWindow(params, departmentIds, defaultDepartmentId)
+      const next = parseFromWindow(params, departmentIds)
       filtersRef.current = next
       setFilters(next)
+      writeStoredPicks(currentUserId, next)
       searchDirty.current = false
     }
     window.addEventListener("popstate", onPop)
     return () => window.removeEventListener("popstate", onPop)
-  }, [departmentIdsKey, defaultDepartmentId, departmentIds])
+  }, [departmentIdsKey, departmentIds, currentUserId])
 
   React.useEffect(() => {
     let ready = false
@@ -274,19 +318,16 @@ export function WikiMoveTracker({
     [items, filters, movedInByItem]
   )
   const groups = React.useMemo(() => groupWikiMoveItems(visible), [visible])
-  // Keep the bar on the loaded department while the next one is in flight.
+  // Keep the count on the loaded department while the next one is in flight.
   const progress = React.useMemo(
     () =>
       wikiMoveProgressFor(items, {
         dept: data.dept,
-        source: filters.source,
       }),
-    [items, data.dept, filters.source]
+    [items, data.dept]
   )
   const progressText = formatWikiMoveProgress(progress)
-  const unreadableNote = formatUnreadableProgressNote(progress.unreadable)
   const departmentLabel = wikiMoveDepartmentLabel(filters.dept, departments)
-  const hubPages = React.useMemo(() => hubPageMap(nodes), [nodes])
   const departmentReady = data.dept === filters.dept
 
   function commitFilters(
@@ -296,6 +337,7 @@ export function WikiMoveTracker({
     const deptChanged = next.dept !== filtersRef.current.dept
     filtersRef.current = next
     setFilters(next)
+    writeStoredPicks(currentUserId, next)
     if (deptChanged) {
       // The server loads that department. Wait for an in-flight decision so
       // the next read sees it, and read the latest filters so a status change
@@ -594,7 +636,7 @@ export function WikiMoveTracker({
         needsRecheck: false,
         version: item.version + 1,
       },
-      "Marked moved",
+      "Marked transferred",
       async () => {
         const supabase = createSupabaseBrowserClient()
         const { data: version, error } = await supabase.rpc(
@@ -731,23 +773,6 @@ export function WikiMoveTracker({
     )
   }
 
-  function exportCsv() {
-    const csv = wikiMoveCsvDocument(visible, events, {
-      departments,
-      names,
-      hubPages,
-    })
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.href = url
-    link.download = wikiMoveCsvFilename(departmentLabel)
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    URL.revokeObjectURL(url)
-  }
-
   const departmentOptions = wikiMoveDepartmentFilterOptions(
     occupiedDepartmentIds
       ? [
@@ -762,15 +787,9 @@ export function WikiMoveTracker({
   )
 
   return (
-    <TooltipProvider>
-      <section className="mx-auto flex w-full max-w-[1120px] min-w-0 flex-col gap-6 px-4 py-6 sm:px-6 md:px-8 md:py-10">
-        <div className="space-y-3">
-          <h1 className="text-4xl font-bold">Wiki move</h1>
-          <p className="text-sm text-muted-foreground">
-            Open each item, then mark it moved, not needed, or send it to the
-            right team.
-          </p>
-        </div>
+    <TooltipProvider delayDuration={300} skipDelayDuration={400} disableHoverableContent>
+      <section className="mx-auto flex w-full max-w-[1120px] min-w-0 flex-col gap-5 px-4 py-6 sm:px-6 md:px-8 md:py-8">
+        <h1 className="text-4xl font-bold">Wiki move</h1>
 
         <div className="flex flex-wrap items-end gap-3">
           <FilterSelect
@@ -784,22 +803,6 @@ export function WikiMoveTracker({
             options={departmentOptions.map((option) => ({
               value: option.id,
               label: option.title,
-            }))}
-          />
-          <FilterSelect
-            id="wiki-move-source"
-            label="Source"
-            value={filters.source}
-            onValueChange={(source) => {
-              searchDirty.current = false
-              commitFilters({
-                ...filters,
-                source: source as WikiMoveFilters["source"],
-              })
-            }}
-            options={SOURCE_OPTIONS.map((option) => ({
-              value: option.value,
-              label: option.label,
             }))}
           />
           <FilterSelect
@@ -818,7 +821,7 @@ export function WikiMoveTracker({
               label: option.label,
             }))}
           />
-          <div className="grid w-full gap-1.5 sm:w-56">
+          <div className="grid w-full min-w-0 gap-1.5 sm:min-w-44 sm:flex-1">
             <Label htmlFor="wiki-move-search">Search</Label>
             <Input
               id="wiki-move-search"
@@ -837,34 +840,11 @@ export function WikiMoveTracker({
               }}
             />
           </div>
-          <Button type="button" variant="outline" onClick={exportCsv}>
-            Export CSV
-          </Button>
         </div>
 
-        <div className="space-y-2">
-          <p id="wiki-move-progress" className="text-sm">
-            {progressText}
-          </p>
-          <div
-            role={progress.total > 0 ? "progressbar" : undefined}
-            aria-labelledby="wiki-move-progress"
-            aria-valuemin={progress.total > 0 ? 0 : undefined}
-            aria-valuemax={progress.total > 0 ? progress.total : undefined}
-            aria-valuenow={progress.total > 0 ? progress.done : undefined}
-            className="h-2 overflow-hidden rounded-full bg-foreground/15"
-          >
-            <div
-              className="h-full bg-foreground"
-              style={{
-                width: `${progress.total ? (progress.done / progress.total) * 100 : 0}%`,
-              }}
-            />
-          </div>
-          {unreadableNote ? (
-            <p className="text-sm text-muted-foreground">{unreadableNote}</p>
-          ) : null}
-        </div>
+        <p id="wiki-move-progress" className="text-sm">
+          {progressText}
+        </p>
 
         {conflict ? (
           <p
@@ -932,20 +912,9 @@ export function WikiMoveTracker({
 
 function parseFromWindow(
   params: URLSearchParams,
-  departmentIds: readonly string[],
-  defaultDepartmentId: string
+  departmentIds: readonly string[]
 ) {
-  return parseWikiMoveFilters(params, { departmentIds, defaultDepartmentId })
-}
-
-function hubPageMap(nodes: readonly WikiNodeRow[]) {
-  const pages: Record<string, string> = {}
-  for (const node of nodes) {
-    if (node.type !== "page" || node.status === "archived") continue
-    if (!isUnarchivedWikiBranch([...nodes], node)) continue
-    pages[node.id] = node.title
-  }
-  return pages
+  return parseWikiMoveFilters(params, { departmentIds })
 }
 
 function FilterSelect({
@@ -963,7 +932,7 @@ function FilterSelect({
 }) {
   const selected = options.find((option) => option.value === value)
   return (
-    <div className="grid w-full gap-1.5 sm:w-52">
+    <div className="grid w-full min-w-0 gap-1.5 sm:min-w-44 sm:flex-1">
       <Label htmlFor={id}>{label}</Label>
       <Select value={value} onValueChange={onValueChange}>
         <SelectTrigger
@@ -1042,7 +1011,7 @@ function WikiMoveRow({
 
   return (
     <li
-      className={`flex min-w-0 items-start gap-2 px-3 py-3 ${done ? "bg-muted/40" : ""}`}
+      className={`flex min-w-0 items-center gap-2 px-3 py-3 ${done ? "bg-muted/40" : ""}`}
     >
       <TypeIcon itemType={item.itemType} />
       <div className="min-w-0 flex-1 space-y-1">
@@ -1094,7 +1063,7 @@ function WikiMoveRow({
         ) : null}
         {movedIn ? (
           <p className="text-sm text-muted-foreground">
-            Moved from {movedIn.fromTitle || "Unassigned"} ·{" "}
+            Transferred from {movedIn.fromTitle || "Unassigned"} ·{" "}
             {formatWikiMoveDate(movedIn.createdAt)}
           </p>
         ) : null}
@@ -1102,7 +1071,7 @@ function WikiMoveRow({
           <div className="space-y-1 text-sm">
             {item.status === "moved" ? (
               <p>
-                Moved
+                Transferred
                 {hub ? (
                   <>
                     {" "}
@@ -1151,9 +1120,10 @@ function WikiMoveRow({
             Change
           </Button>
         ) : (
-          <>
+          <TooltipProvider delayDuration={300} skipDelayDuration={400} disableHoverableContent>
             <IconAction
-              label={`Mark moved: ${item.title}`}
+              label={`Mark transferred: ${item.title}`}
+              tooltip="Mark transferred"
               disabled={pending}
               onClick={(event) => onOpen("moved", event)}
             >
@@ -1161,6 +1131,7 @@ function WikiMoveRow({
             </IconAction>
             <IconAction
               label={`Not needed: ${item.title}`}
+              tooltip="Not needed"
               disabled={pending}
               onClick={(event) => onOpen("not_needed", event)}
             >
@@ -1168,12 +1139,13 @@ function WikiMoveRow({
             </IconAction>
             <IconAction
               label={`Send to another team: ${item.title}`}
+              tooltip="Send to another team"
               disabled={pending}
               onClick={(event) => onOpen("reassign", event)}
             >
               <ArrowRightLeft />
             </IconAction>
-          </>
+          </TooltipProvider>
         )}
       </div>
     </li>
@@ -1182,11 +1154,13 @@ function WikiMoveRow({
 
 function IconAction({
   label,
+  tooltip,
   disabled,
   onClick,
   children,
 }: {
   label: string
+  tooltip: string
   disabled: boolean
   onClick: (event: React.MouseEvent<HTMLButtonElement>) => void
   children: React.ReactNode
@@ -1206,8 +1180,12 @@ function IconAction({
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent className="data-[state=closed]:hidden">
-        {label}
+      <TooltipContent
+        side="top"
+        sideOffset={6}
+        className="data-[state=closed]:hidden data-closed:animate-none"
+      >
+        {tooltip}
       </TooltipContent>
     </Tooltip>
   )

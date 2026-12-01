@@ -172,6 +172,11 @@ export function WikiRepositoryNavigation({
 }) {
   const [pagesOpen, setPagesOpen] = useState(false)
   const pathname = usePathname()
+  // The move tracker is a full-width tool, not a wiki page, so hide the
+  // repository tree and the mobile Pages toggle. Other wiki routes keep both.
+  if (pathname === "/wiki/move") {
+    return null
+  }
   const path = getWikiPathSegments(pathname)
   const node = resolveNumericWikiPath(nodes, path)?.node
   const root = node ? buildWikiBreadcrumbs(nodes, node)[0] : null
@@ -195,7 +200,7 @@ export function WikiRepositoryNavigation({
   return (
     <div
       className={
-        pathname === "/wiki/tags" || pathname === "/wiki/move"
+        pathname === "/wiki/tags"
           ? "hidden min-h-0 lg:block"
           : "min-h-0 shrink-0"
       }

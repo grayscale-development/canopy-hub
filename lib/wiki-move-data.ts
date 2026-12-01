@@ -7,6 +7,7 @@ import type { WikiMoveReason, WikiMoveSource } from "@/lib/wiki-move"
 import {
   defaultWikiMoveDepartment,
   parseWikiMoveFilters,
+  WIKI_MOVE_ALL_DEPARTMENTS,
   WIKI_MOVE_UNASSIGNED,
   wikiMoveTrackerSignature,
   type WikiMoveDepartmentOption,
@@ -108,45 +109,51 @@ export type WikiMoveQuery = {
   q?: string
 }
 
-function departmentIdFromFilter(dept: string): string | null {
-  return dept === WIKI_MOVE_UNASSIGNED ? null : dept
-}
-
-function itemsForDepartment(
-  supabase: SupabaseWikiClient,
-  departmentId: string | null
-) {
+function itemsForFilter(supabase: SupabaseWikiClient, dept: string) {
   return fetchPages<ItemRow>((from, to) => {
     const query = supabase
       .from("wiki_move_items")
       .select(ITEM_COLUMNS)
       .order("id")
     const filtered =
-      departmentId === null
-        ? query.is("department_id", null)
-        : query.eq("department_id", departmentId)
+      dept === WIKI_MOVE_ALL_DEPARTMENTS
+        ? query
+        : dept === WIKI_MOVE_UNASSIGNED
+          ? query.is("department_id", null)
+          : query.eq("department_id", dept)
     return filtered.range(from, to)
   })
 }
 
-function eventsForDepartment(
-  supabase: SupabaseWikiClient,
-  departmentId: string | null
-) {
+function eventsForFilter(supabase: SupabaseWikiClient, dept: string) {
   return fetchPages<EventRow>((from, to) => {
     const query = supabase
       .from("wiki_move_events")
       .select("id,item_id,from_title,to_department_id,created_at")
       .eq("action", "reassigned")
     const filtered =
-      departmentId === null
-        ? query.is("to_department_id", null)
-        : query.eq("to_department_id", departmentId)
+      dept === WIKI_MOVE_ALL_DEPARTMENTS
+        ? query
+        : dept === WIKI_MOVE_UNASSIGNED
+          ? query.is("to_department_id", null)
+          : query.eq("to_department_id", dept)
     return filtered
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
       .range(from, to)
   })
+}
+
+function requestedDeptKey(dept: string | undefined): string | null {
+  const value = dept?.trim() ?? ""
+  if (
+    value === WIKI_MOVE_ALL_DEPARTMENTS ||
+    value === WIKI_MOVE_UNASSIGNED
+  ) {
+    return value
+  }
+  if (value && DEPARTMENT_UUID.test(value)) return value
+  return null
 }
 
 function toEvents(rows: EventRow[]): WikiMoveReassignment[] {
@@ -187,11 +194,9 @@ export async function loadWikiMoveTracker(
   user: { id: string; name: string },
   query: WikiMoveQuery = {}
 ) {
-  // The visible list is one department, in one read. A narrow id read in the
-  // same round tells the filter which teams have items. No cross-request cache:
-  // a decision has to come from this read.
-  const requestedId =
-    query.dept && DEPARTMENT_UUID.test(query.dept) ? query.dept : null
+  // The visible list is one department (or all of them), in one read. A narrow
+  // id read in the same round tells the filter which teams have items.
+  const firstKey = requestedDeptKey(query.dept) ?? WIKI_MOVE_ALL_DEPARTMENTS
   const [
     departmentRows,
     presenceRows,
@@ -224,8 +229,8 @@ export async function loadWikiMoveTracker(
         .order("id")
         .range(from, to)
     ),
-    itemsForDepartment(supabase, requestedId),
-    eventsForDepartment(supabase, requestedId),
+    itemsForFilter(supabase, firstKey),
+    eventsForFilter(supabase, firstKey),
     fetchArchivedWikiNodes(supabase),
     loadNames(supabase, user),
   ])
@@ -244,16 +249,13 @@ export async function loadWikiMoveTracker(
   }
   const filters = parseWikiMoveFilters(params, {
     departmentIds,
-    defaultDepartmentId,
   })
-  const filterId = departmentIdFromFilter(filters.dept)
-  const guessedKey = requestedId ?? WIKI_MOVE_UNASSIGNED
   let itemRows = firstItems
   let eventRows = firstEvents
-  if (filters.dept !== guessedKey) {
+  if (filters.dept !== firstKey) {
     ;[itemRows, eventRows] = await Promise.all([
-      itemsForDepartment(supabase, filterId),
-      eventsForDepartment(supabase, filterId),
+      itemsForFilter(supabase, filters.dept),
+      eventsForFilter(supabase, filters.dept),
     ])
   }
 

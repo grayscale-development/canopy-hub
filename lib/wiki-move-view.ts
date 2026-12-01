@@ -3,7 +3,6 @@ import { resolveNumericWikiPath } from "@/lib/wiki-paths"
 import {
   isAllowedWikiMoveUrl,
   WIKI_MOVE_REASONS,
-  WIKI_MOVE_SOURCES,
   type WikiMoveReason,
   type WikiMoveSource,
 } from "@/lib/wiki-move"
@@ -11,8 +10,8 @@ import {
 export const WIKI_MOVE_RECENT_MS = 7 * 24 * 60 * 60 * 1000
 export const WIKI_MOVE_TIME_ZONE = "America/Phoenix"
 export const WIKI_MOVE_UNASSIGNED = "unassigned"
+export const WIKI_MOVE_ALL_DEPARTMENTS = "all"
 
-export const WIKI_MOVE_SOURCE_FILTERS = ["all", ...WIKI_MOVE_SOURCES] as const
 export const WIKI_MOVE_STATUS_FILTERS = [
   "todo",
   "done",
@@ -20,12 +19,10 @@ export const WIKI_MOVE_STATUS_FILTERS = [
   "all",
 ] as const
 
-export type WikiMoveSourceFilter = (typeof WIKI_MOVE_SOURCE_FILTERS)[number]
 export type WikiMoveStatusFilter = (typeof WIKI_MOVE_STATUS_FILTERS)[number]
 
 export type WikiMoveFilters = {
   dept: string
-  source: WikiMoveSourceFilter
   status: WikiMoveStatusFilter
   q: string
 }
@@ -131,35 +128,133 @@ export function parseWikiMoveFilters(
   params: { get(name: string): string | null },
   options: { departmentIds: readonly string[]; defaultDepartmentId?: string }
 ): WikiMoveFilters {
-  const fallback = options.defaultDepartmentId ?? WIKI_MOVE_UNASSIGNED
+  const fallback = options.defaultDepartmentId ?? WIKI_MOVE_ALL_DEPARTMENTS
   const deptRaw = params.get("dept")?.trim() ?? ""
   const dept =
-    deptRaw === WIKI_MOVE_UNASSIGNED || options.departmentIds.includes(deptRaw)
+    deptRaw === WIKI_MOVE_ALL_DEPARTMENTS ||
+    deptRaw === WIKI_MOVE_UNASSIGNED ||
+    options.departmentIds.includes(deptRaw)
       ? deptRaw
       : fallback
-  const sourceRaw = params.get("source")?.trim() ?? ""
-  const source = (WIKI_MOVE_SOURCE_FILTERS as readonly string[]).includes(
-    sourceRaw
-  )
-    ? (sourceRaw as WikiMoveSourceFilter)
-    : "all"
   const statusRaw = params.get("status")?.trim() ?? ""
   const status = (WIKI_MOVE_STATUS_FILTERS as readonly string[]).includes(
     statusRaw
   )
     ? (statusRaw as WikiMoveStatusFilter)
-    : "todo"
+    : "all"
   const q = (params.get("q") ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
-  return { dept, source, status, q }
+  return { dept, status, q }
 }
 
 export function wikiMoveSearchHref(filters: WikiMoveFilters): string {
   const params = new URLSearchParams()
   params.set("dept", filters.dept)
-  if (filters.source !== "all") params.set("source", filters.source)
-  if (filters.status !== "todo") params.set("status", filters.status)
+  if (filters.status !== "all") params.set("status", filters.status)
   if (filters.q) params.set("q", filters.q)
   return `/wiki/move?${params.toString()}`
+}
+
+export const WIKI_MOVE_FILTER_STORAGE_PREFIX = "wiki-move-filters:"
+
+export type WikiMoveFilterPicks = {
+  dept: string
+  status: WikiMoveStatusFilter
+}
+
+export function wikiMoveFilterStorageKey(userId: string) {
+  const id = userId.trim()
+  if (!id) return null
+  return `${WIKI_MOVE_FILTER_STORAGE_PREFIX}${id}`
+}
+
+export function readWikiMoveFilterPicks(
+  raw: string | null | undefined
+): WikiMoveFilterPicks | null {
+  if (!raw) return null
+  try {
+    const value = JSON.parse(raw) as { dept?: unknown; status?: unknown }
+    const dept = typeof value.dept === "string" ? value.dept.trim() : ""
+    const status = typeof value.status === "string" ? value.status.trim() : ""
+    if (!dept) return null
+    if (!(WIKI_MOVE_STATUS_FILTERS as readonly string[]).includes(status)) {
+      return null
+    }
+    return { dept, status: status as WikiMoveStatusFilter }
+  } catch {
+    return null
+  }
+}
+
+export function serializeWikiMoveFilterPicks(picks: WikiMoveFilterPicks) {
+  return JSON.stringify({ dept: picks.dept, status: picks.status })
+}
+
+export function usableWikiMoveDepartment(
+  dept: string,
+  options: {
+    departmentIds: readonly string[]
+    occupiedDepartmentIds?: readonly (string | null)[]
+  }
+) {
+  const trimmed = dept.trim()
+  if (!trimmed || trimmed === WIKI_MOVE_ALL_DEPARTMENTS) {
+    return WIKI_MOVE_ALL_DEPARTMENTS
+  }
+  if (trimmed === WIKI_MOVE_UNASSIGNED) {
+    if (
+      options.occupiedDepartmentIds &&
+      !options.occupiedDepartmentIds.some((id) => id == null)
+    ) {
+      return WIKI_MOVE_ALL_DEPARTMENTS
+    }
+    return WIKI_MOVE_UNASSIGNED
+  }
+  if (!options.departmentIds.includes(trimmed)) {
+    return WIKI_MOVE_ALL_DEPARTMENTS
+  }
+  if (
+    options.occupiedDepartmentIds &&
+    !options.occupiedDepartmentIds.includes(trimmed)
+  ) {
+    return WIKI_MOVE_ALL_DEPARTMENTS
+  }
+  return trimmed
+}
+
+function hasFilterParam(
+  params: { get(name: string): string | null; has?(name: string): boolean },
+  name: string
+) {
+  if (typeof params.has === "function" && !params.has(name)) return false
+  return Boolean(params.get(name)?.trim())
+}
+
+export function resolveWikiMoveFilters(
+  params: { get(name: string): string | null; has?(name: string): boolean },
+  options: {
+    departmentIds: readonly string[]
+    occupiedDepartmentIds?: readonly (string | null)[]
+    saved?: WikiMoveFilterPicks | null
+    q?: string
+  }
+): WikiMoveFilters {
+  const parsed = parseWikiMoveFilters(params, {
+    departmentIds: options.departmentIds,
+  })
+  const dept = hasFilterParam(params, "dept")
+    ? parsed.dept
+    : usableWikiMoveDepartment(
+        options.saved?.dept ?? WIKI_MOVE_ALL_DEPARTMENTS,
+        options
+      )
+  const status = hasFilterParam(params, "status")
+    ? parsed.status
+    : options.saved?.status ?? "all"
+  return {
+    dept,
+    status,
+    q: options.q ?? parsed.q,
+  }
 }
 
 export function wikiMoveDepartmentFilterOptions(
@@ -173,7 +268,9 @@ export function wikiMoveDepartmentFilterOptions(
     if (item.departmentId === null) unassigned = true
     else used.add(item.departmentId)
   }
-  const options: { id: string; title: string }[] = []
+  const options: { id: string; title: string }[] = [
+    { id: WIKI_MOVE_ALL_DEPARTMENTS, title: "All departments" },
+  ]
   if (unassigned || currentDept === WIKI_MOVE_UNASSIGNED) {
     options.push({ id: WIKI_MOVE_UNASSIGNED, title: "Unassigned" })
   }
@@ -246,6 +343,7 @@ export function wikiMoveDepartmentLabel(
   dept: string,
   departments: readonly { id: string; title: string }[]
 ): string {
+  if (dept === WIKI_MOVE_ALL_DEPARTMENTS) return "All departments"
   if (dept === WIKI_MOVE_UNASSIGNED) return "Unassigned"
   return (
     departments.find((department) => department.id === dept)?.title ??
@@ -254,12 +352,9 @@ export function wikiMoveDepartmentLabel(
 }
 
 function matchesDepartment(item: WikiMoveItemView, dept: string) {
+  if (dept === WIKI_MOVE_ALL_DEPARTMENTS) return true
   if (dept === WIKI_MOVE_UNASSIGNED) return item.departmentId === null
   return item.departmentId === dept
-}
-
-function matchesSource(item: WikiMoveItemView, source: WikiMoveSourceFilter) {
-  return source === "all" || item.source === source
 }
 
 export function latestMoveIn(
@@ -294,7 +389,6 @@ export function wikiMoveItemVisible(
   now = Date.now()
 ): boolean {
   if (!matchesDepartment(item, filters.dept)) return false
-  if (!matchesSource(item, filters.source)) return false
   if (
     filters.q &&
     !item.title.toLocaleLowerCase().includes(filters.q.toLocaleLowerCase())
@@ -311,7 +405,7 @@ export function wikiMoveItemVisible(
 
 export function wikiMoveProgressFor(
   items: readonly WikiMoveItemView[],
-  filters: Pick<WikiMoveFilters, "dept" | "source">
+  filters: Pick<WikiMoveFilters, "dept">
 ): WikiMoveProgress {
   let moved = 0
   let notNeeded = 0
@@ -319,7 +413,6 @@ export function wikiMoveProgressFor(
   let total = 0
   for (const item of items) {
     if (!matchesDepartment(item, filters.dept)) continue
-    if (!matchesSource(item, filters.source)) continue
     if (item.unreadable) {
       unreadable += 1
       continue
@@ -332,14 +425,7 @@ export function wikiMoveProgressFor(
 }
 
 export function formatWikiMoveProgress(progress: WikiMoveProgress): string {
-  return `${progress.done} of ${progress.total} items done · ${progress.moved} moved · ${progress.notNeeded} not needed`
-}
-
-export function formatUnreadableProgressNote(count: number): string | null {
-  if (count <= 0) return null
-  const folders = count === 1 ? "folder" : "folders"
-  const verb = count === 1 ? "is" : "are"
-  return `${count} ${folders} with an unknown size ${verb} not included in this count. They stay in the list until they are decided.`
+  return `${progress.done} of ${progress.total} items done · ${progress.moved} transferred · ${progress.notNeeded} not needed`
 }
 
 export function formatWikiMoveDate(
@@ -353,119 +439,6 @@ export function formatWikiMoveDate(
     day: "numeric",
     timeZone,
   }).format(date)
-}
-
-export function formatWikiMoveStamp(
-  iso: string,
-  timeZone = WIKI_MOVE_TIME_ZONE
-): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ""
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone,
-  }).format(date)
-}
-
-export function wikiMoveCsvFilename(
-  departmentLabel: string,
-  date = new Date(),
-  timeZone = WIKI_MOVE_TIME_ZONE
-): string {
-  const slug =
-    departmentLabel
-      .toLocaleLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "department"
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    timeZone,
-  }).formatToParts(date)
-  const year = parts.find((part) => part.type === "year")?.value ?? "0000"
-  const month = parts.find((part) => part.type === "month")?.value ?? "01"
-  const day = parts.find((part) => part.type === "day")?.value ?? "01"
-  return `wiki-move-${slug}-${year}-${month}-${day}.csv`
-}
-
-export const WIKI_MOVE_CSV_HEADERS = [
-  "item",
-  "url",
-  "department",
-  "status",
-  "reason",
-  "note",
-  "Hub page",
-  "decided by",
-  "decided at",
-  "team changes",
-] as const
-
-/**
- * Prefix formula triggers, then quote cells that contain CSV special characters.
- * A trigger after leading whitespace is still a formula in Sheets and Excel.
- */
-export function escapeCsvCell(value: string): string {
-  let cell = value ?? ""
-  if (/^[=+\-@\t\r]/.test(cell) || /^\s+[=+\-@]/.test(cell)) {
-    cell = `'${cell}`
-  }
-  if (/[",\n\r]/.test(cell)) cell = `"${cell.replace(/"/g, '""')}"`
-  return cell
-}
-
-export function buildWikiMoveCsv(rows: readonly (readonly string[])[]): string {
-  return rows
-    .map((row) => row.map((cell) => escapeCsvCell(cell)).join(","))
-    .join("\r\n")
-}
-
-export function wikiMoveCsvDocument(
-  items: readonly WikiMoveItemView[],
-  events: readonly WikiMoveReassignment[],
-  options: {
-    departments: readonly { id: string; title: string }[]
-    names: Readonly<Record<string, string>>
-    hubPages: Readonly<Record<string, string>>
-  }
-): string {
-  const body = items.map((item) => {
-    const department =
-      item.departmentId === null
-        ? item.departmentTitle
-          ? `Unassigned (was ${item.departmentTitle})`
-          : "Unassigned"
-        : (options.departments.find((entry) => entry.id === item.departmentId)
-            ?.title ??
-          item.departmentTitle ??
-          "Unassigned")
-    const status =
-      item.status === "moved"
-        ? "Moved"
-        : item.status === "not_needed"
-          ? "Not needed"
-          : "To do"
-    const movedIn = latestMoveIn(events, item)
-    const teamChanges = movedIn
-      ? `Moved from ${movedIn.fromTitle || "Unassigned"} on ${formatWikiMoveStamp(movedIn.createdAt)}`
-      : ""
-    return [
-      item.title,
-      item.url,
-      department,
-      status,
-      wikiMoveReasonLabel(item.reason),
-      item.decisionNote ?? "",
-      item.hubNodeId ? (options.hubPages[item.hubNodeId] ?? "") : "",
-      item.decidedBy ? (options.names[item.decidedBy] ?? "Unknown") : "",
-      item.decidedAt ?? "",
-      teamChanges,
-    ]
-  })
-  return buildWikiMoveCsv([WIKI_MOVE_CSV_HEADERS, ...body])
 }
 
 export function groupWikiMoveItems<

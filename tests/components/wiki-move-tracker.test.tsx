@@ -2,7 +2,7 @@
 
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 import { toast } from "sonner"
 
 const supabaseState = vi.hoisted(() => ({
@@ -64,8 +64,16 @@ import { WikiMoveTracker } from "@/components/wiki/wiki-move-tracker"
 import type { WikiNodeRow } from "@/lib/wiki"
 import type { WikiMoveItemView } from "@/lib/wiki-move-view"
 
+beforeAll(() => {
+  Element.prototype.hasPointerCapture = () => false
+  Element.prototype.releasePointerCapture = () => undefined
+  Element.prototype.scrollIntoView = () => undefined
+})
+
 afterEach(() => {
   cleanup()
+  window.localStorage.clear()
+  window.history.replaceState(null, "", "/")
   supabaseState.settled = false
   supabaseState.error = null
   supabaseState.undoError = null
@@ -144,7 +152,6 @@ function renderTracker(items: WikiMoveItemView[]) {
     <WikiMoveTracker
       initialFilters={{
         dept: "unassigned",
-        source: "all",
         status: "todo",
         q: "",
       }}
@@ -191,7 +198,7 @@ describe("wiki move tracker", () => {
       screen.getByText("PDF · Canopy Logos / .PNG logos")
     ).toBeInTheDocument()
     expect(
-      screen.getByText("0 of 2 items done · 0 moved · 0 not needed")
+      screen.getByText("0 of 2 items done · 0 transferred · 0 not needed")
     ).toBeInTheDocument()
 
     const unsafe = screen.getByText("<img src=x onerror=alert(1)>")
@@ -200,13 +207,15 @@ describe("wiki move tracker", () => {
     expect(screen.getByText("Link unavailable")).toBeInTheDocument()
     expect(document.body.querySelector("img")).toBeNull()
 
-    const bar = screen.getByRole("progressbar")
-    expect(bar).toHaveClass("h-2", "bg-foreground/15")
-    expect(bar).toHaveAttribute("aria-valuenow", "0")
-    expect(bar).toHaveAttribute("aria-valuemax", "2")
+    expect(screen.queryByRole("progressbar")).toBeNull()
+    expect(
+      screen.queryByText(/unknown size is not included/)
+    ).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Department" })).toHaveClass(
       "text-left"
     )
+    expect(screen.queryByRole("combobox", { name: "Source" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull()
   })
 
   it("opens Not needed without acting, and Other requires a note", async () => {
@@ -229,13 +238,13 @@ describe("wiki move tracker", () => {
     expect(save).toBeEnabled()
   })
 
-  it("lets Mark moved save with no Hub page", async () => {
+  it("lets Mark transferred save with no Hub page", async () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     )
-    expect(screen.getByRole("dialog", { name: "Mark moved" })).toBeVisible()
+    expect(screen.getByRole("dialog", { name: "Mark transferred" })).toBeVisible()
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
   })
 
@@ -243,18 +252,18 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
 
     expect(
-      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
     ).toBeNull()
     expect(
-      screen.getByText("1 of 1 items done · 1 moved · 0 not needed")
+      screen.getByText("1 of 1 items done · 1 transferred · 0 not needed")
     ).toBeInTheDocument()
     expect(toast.success).toHaveBeenCalledWith(
-      "Marked moved",
+      "Marked transferred",
       expect.objectContaining({
         action: expect.objectContaining({ label: "Undo" }),
       })
@@ -268,7 +277,7 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
 
@@ -282,7 +291,7 @@ describe("wiki move tracker", () => {
       vi.mocked(toast.success).mock.calls.at(-1)?.[1]?.action
     ).toBeUndefined()
     expect(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     ).toBeVisible()
     expect(supabaseState.settled).toBe(false)
   })
@@ -291,7 +300,7 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
     const toastId = clickUndo()
@@ -305,7 +314,7 @@ describe("wiki move tracker", () => {
       "Could not save that change. Refresh and try again."
     )
     expect(
-      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
     ).toBeNull()
     expect(toast.dismiss).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith(
@@ -319,23 +328,23 @@ describe("wiki move tracker", () => {
     supabaseState.error = { message: "nope" }
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(
-      screen.queryByRole("button", { name: "Mark moved: Funding checklist" })
+      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
     ).toBeNull()
     supabaseState.release()
     expect(
       await screen.findByRole("button", {
-        name: "Mark moved: Funding checklist",
+        name: "Mark transferred: Funding checklist",
       })
     ).toBeVisible()
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Could not save that change. Refresh and try again."
     )
     expect(
-      screen.getByText("0 of 1 items done · 0 moved · 0 not needed")
+      screen.getByText("0 of 1 items done · 0 transferred · 0 not needed")
     ).toBeInTheDocument()
   })
 
@@ -380,4 +389,165 @@ describe("wiki move tracker", () => {
       })
     ).toBeVisible()
   })
+
+  it("shows one short tooltip at a time and has no native title", async () => {
+    const user = userEvent.setup()
+    renderTracker([row()])
+    const mark = screen.getByRole("button", {
+      name: "Mark transferred: Funding checklist",
+    })
+    const drop = screen.getByRole("button", {
+      name: "Not needed: Funding checklist",
+    })
+    const send = screen.getByRole("button", {
+      name: "Send to another team: Funding checklist",
+    })
+    for (const button of [mark, drop, send]) {
+      expect(button).not.toHaveAttribute("title")
+    }
+
+    await user.hover(mark)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Mark transferred$/)
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+
+    await user.hover(drop)
+    await waitFor(() => {
+      expect(screen.getByRole("tooltip")).toHaveTextContent(/^Not needed$/)
+    })
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+
+    await user.hover(send)
+    await waitFor(() => {
+      expect(screen.getByRole("tooltip")).toHaveTextContent(
+        /^Send to another team$/
+      )
+    })
+    expect(screen.getAllByRole("tooltip")).toHaveLength(1)
+
+    await user.unhover(send)
+    await waitFor(() => {
+      expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
+    })
+  })
+
+
+  it("lists All departments and keeps items from every team", () => {
+    render(
+      <WikiMoveTracker
+        initialFilters={{ dept: "all", status: "todo", q: "" }}
+        initialItems={[
+          row(),
+          row({
+            id: "hr",
+            title: "HR policy",
+            departmentId: "dept-hr",
+            departmentTitle: "Human Resources",
+            note: null,
+          }),
+        ]}
+        initialEvents={[]}
+        departments={[{ id: "dept-hr", title: "Human Resources", sortOrder: 1 }]}
+        names={{ "user-1": "Ada" }}
+        nodes={[]}
+        archivedNodes={[]}
+        signature="all-depts"
+        currentUserId="user-1"
+        departmentIds={["dept-hr"]}
+        defaultDepartmentId="unassigned"
+        occupiedDepartmentIds={["dept-hr", null]}
+      />
+    )
+    expect(screen.getByRole("combobox", { name: "Department" })).toHaveTextContent(
+      "All departments"
+    )
+    expect(screen.getByText("Funding checklist")).toBeInTheDocument()
+    expect(screen.getByText("HR policy")).toBeInTheDocument()
+    expect(
+      screen.getByText("0 of 2 items done · 0 transferred · 0 not needed")
+    ).toBeInTheDocument()
+  })
+
+  it("puts All first in the Status filter", async () => {
+    const user = userEvent.setup()
+    renderTracker([row()])
+    await user.click(screen.getByRole("combobox", { name: "Status" }))
+    const options = screen.getAllByRole("option")
+    expect(options[0]).toHaveTextContent("All")
+  })
+
+  it("restores department and status picks from localStorage", () => {
+    window.localStorage.setItem(
+      "wiki-move-filters:user-1",
+      JSON.stringify({ dept: "all", status: "done" })
+    )
+    renderTracker([row()])
+    expect(
+      screen.getByRole("combobox", { name: "Department" })
+    ).toHaveTextContent("All departments")
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent(
+      "Done"
+    )
+  })
+
+  it("falls back to All departments when a saved department is gone", () => {
+    window.localStorage.setItem(
+      "wiki-move-filters:user-1",
+      JSON.stringify({ dept: "dept-gone", status: "todo" })
+    )
+    renderTracker([row()])
+    expect(
+      screen.getByRole("combobox", { name: "Department" })
+    ).toHaveTextContent("All departments")
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent(
+      "To do"
+    )
+  })
+
+  it("writes department and status picks to localStorage", async () => {
+    const user = userEvent.setup()
+    renderTracker([
+      row(),
+      row({ id: "hr", departmentId: "dept-hr", folderPath: "HR" }),
+    ])
+    await user.click(screen.getByRole("combobox", { name: "Department" }))
+    await user.click(screen.getByRole("option", { name: "All departments" }))
+    expect(
+      JSON.parse(
+        window.localStorage.getItem("wiki-move-filters:user-1") ?? "null"
+      )
+    ).toEqual({ dept: "all", status: "todo" })
+  })
+
+  it("does not read or write filter storage when the user id is missing", () => {
+    const leftover = JSON.stringify({ dept: "all", status: "done" })
+    window.localStorage.setItem("wiki-move-filters:", leftover)
+    render(
+      <WikiMoveTracker
+        initialFilters={{
+          dept: "unassigned",
+          status: "todo",
+          q: "",
+        }}
+        initialItems={[row()]}
+        initialEvents={[]}
+        departments={[{ id: "dept-hr", title: "Human Resources", sortOrder: 1 }]}
+        names={{}}
+        nodes={[]}
+        archivedNodes={[]}
+        signature="1"
+        currentUserId="   "
+        departmentIds={["dept-hr"]}
+        defaultDepartmentId="unassigned"
+        occupiedDepartmentIds={[null]}
+      />
+    )
+    expect(
+      screen.getByRole("combobox", { name: "Department" })
+    ).toHaveTextContent("Unassigned")
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveTextContent(
+      "To do"
+    )
+    expect(window.localStorage.getItem("wiki-move-filters:")).toBe(leftover)
+  })
+
 })
