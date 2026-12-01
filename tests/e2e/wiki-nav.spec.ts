@@ -231,10 +231,15 @@ test("numeric wiki navigation survives rename and move @wiki @smoke", async ({
     const pagesToggle = page.getByRole("button", { name: "Pages", exact: true })
     await expect(pagesToggle).toHaveAttribute("aria-expanded", "false")
     await pagesToggle.click()
+    const pagesDrawer = page.getByRole("dialog", { name: "Pages" })
+    await expect(pagesDrawer).toBeVisible()
+    // The header trigger is aria-hidden while the sheet has focus, so don't
+    // query it by role until the drawer closes.
+    await page.keyboard.press("Escape")
+    await expect(pagesDrawer).toBeHidden()
     await expect(
-      page.getByRole("button", { name: "Hide pages" })
-    ).toHaveAttribute("aria-expanded", "true")
-    await page.getByRole("button", { name: "Hide pages" }).click()
+      page.getByRole("button", { name: "Pages", exact: true })
+    ).toHaveAttribute("aria-expanded", "false")
     await expect(
       page.getByRole("navigation", { name: "breadcrumb" })
     ).toContainText("Hub")

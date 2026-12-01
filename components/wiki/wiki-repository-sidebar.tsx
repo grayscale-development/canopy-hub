@@ -341,12 +341,14 @@ export function WikiRepositorySidebar({
   selectedRepositorySlug,
   canManageWiki,
   archivedNodes = [],
+  variant = "inline",
 }: {
   nodes: WikiNodeRow[]
   archivedNodes?: WikiNodeRow[]
   activePath: string
   selectedRepositorySlug: string
   canManageWiki: boolean
+  variant?: "inline" | "drawer"
 }) {
   return (
     <WikiRepositorySidebarArea
@@ -356,6 +358,7 @@ export function WikiRepositorySidebar({
       activePath={activePath}
       selectedRepositorySlug={selectedRepositorySlug}
       canManageWiki={canManageWiki}
+      variant={variant}
     />
   )
 }
@@ -366,12 +369,14 @@ function WikiRepositorySidebarArea({
   activePath,
   selectedRepositorySlug,
   canManageWiki,
+  variant = "inline",
 }: {
   nodes: WikiNodeRow[]
   archivedNodes?: WikiNodeRow[]
   activePath: string
   selectedRepositorySlug: string
   canManageWiki: boolean
+  variant?: "inline" | "drawer"
 }) {
   const { canEditWiki } = useWikiEditMode()
   const canEditSidebar = canManageWiki && canEditWiki
@@ -466,7 +471,14 @@ function WikiRepositorySidebarArea({
     setSearchOpen(false)
   }
   return (
-    <aside className="flex max-h-64 min-h-0 w-full shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground lg:h-full lg:max-h-none lg:w-72">
+    <aside
+      className={cn(
+        "flex min-h-0 w-full shrink-0 flex-col bg-sidebar text-sidebar-foreground",
+        variant === "drawer"
+          ? "h-full max-h-none"
+          : "max-h-64 border-r lg:h-full lg:max-h-none lg:w-72"
+      )}
+    >
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-sidebar-border px-3">
         {searchOpen ? (
           <>

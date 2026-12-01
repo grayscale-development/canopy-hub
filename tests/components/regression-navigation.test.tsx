@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -13,31 +13,49 @@ vi.mock("@/components/wiki/wiki-repository-sidebar", () => ({
 }))
 vi.mock("@/components/wiki/wiki-alerts", () => ({ WikiAlerts: () => null }))
 
-import { WikiRepositoryNavigation } from "@/components/wiki/wiki-navigation-shell"
+import { SidebarProvider } from "@/components/ui/sidebar"
+import {
+  WikiHeader,
+  WikiRepositoryNavigation,
+} from "@/components/wiki/wiki-navigation-shell"
 
 afterEach(cleanup)
 
 describe("mobile and restricted navigation", () => {
-  it("starts mobile Pages collapsed and lets users open it", async () => {
+  it("opens the header Pages drawer and closes it on navigation and Escape", async () => {
     const user = userEvent.setup()
-    render(<WikiRepositoryNavigation nodes={[]} canManageWiki={false} />)
+    render(
+      <SidebarProvider>
+        <WikiHeader nodes={[]} canManageWiki={false} />
+        <WikiRepositoryNavigation nodes={[]} canManageWiki={false} />
+      </SidebarProvider>
+    )
+
     const pages = screen.getByRole("button", { name: "Pages" })
     expect(pages).toHaveAttribute("aria-expanded", "false")
-    expect(document.getElementById("wiki-pages-navigation")).toHaveClass(
-      "hidden"
-    )
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Hide pages" })
+    ).not.toBeInTheDocument()
+
     await user.click(pages)
-    expect(screen.getByRole("button", { name: "Hide pages" })).toHaveAttribute(
-      "aria-expanded",
-      "true"
+    const dialog = screen.getByRole("dialog")
+    expect(pages).toHaveAttribute("aria-expanded", "true")
+    expect(
+      within(dialog).getByRole("link", { name: "Page navigation" })
+    ).toBeInTheDocument()
+    expect(dialog.contains(document.activeElement)).toBe(true)
+
+    await user.keyboard("{Escape}")
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    expect(pages).toHaveAttribute("aria-expanded", "false")
+
+    await user.click(pages)
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("link", {
+        name: "Page navigation",
+      })
     )
-    expect(document.getElementById("wiki-pages-navigation")).not.toHaveClass(
-      "hidden"
-    )
-    await user.click(screen.getByRole("link", { name: "Page navigation" }))
-    expect(screen.getByRole("button", { name: "Pages" })).toHaveAttribute(
-      "aria-expanded",
-      "false"
-    )
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 })
