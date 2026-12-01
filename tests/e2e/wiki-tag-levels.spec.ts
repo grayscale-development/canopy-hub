@@ -31,13 +31,22 @@ async function openCreatePage(page: Page) {
     await openWikiPath(page, "Canopy Wiki", "Operations", "Closing")
     // On narrow screens the page list (with the editor switch) sits behind "Pages".
     const pages = page.getByRole("button", { name: "Pages", exact: true })
+    if (!(await pages.isVisible())) {
+      const appNav = page.getByRole("dialog", { name: "Sidebar" })
+      if (await appNav.isVisible()) await page.keyboard.press("Escape")
+    }
     if (await pages.isVisible()) await pages.click()
     await expect(
       page.getByRole("switch", { name: "Toggle wiki editor mode" })
     ).toBeVisible({ timeout: 5000 })
   }).toPass({ timeout: 20_000, intervals: [1000, 2000] })
   await enableEditorMode(page)
-  await page.getByRole("button", { name: "Add", exact: true }).click()
+  const pagesDialog = page.getByRole("dialog", { name: "Pages" })
+  if (await pagesDialog.isVisible()) {
+    await pagesDialog.getByRole("button", { name: "Add to Closing" }).click()
+  } else {
+    await page.getByRole("button", { name: "Add", exact: true }).click()
+  }
   await page.getByRole("menuitem", { name: "Page", exact: true }).click()
   const dialog = page.getByRole("dialog", { name: "Add Page" })
   await expect(dialog).toBeVisible()

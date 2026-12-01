@@ -9,6 +9,12 @@ import { WikiAlerts } from "@/components/wiki/wiki-alerts"
 import { Button } from "@/components/ui/button"
 import { WikiRepositorySidebar } from "@/components/wiki/wiki-repository-sidebar"
 import {
+  WikiDrawerCreateContext,
+  type WikiDrawerCreateRequest,
+} from "@/components/wiki/wiki-add-menu"
+import { WikiCreateWizardDialog } from "@/components/wiki/wiki-management-controls"
+import { WikiImportWizardDialog } from "@/components/wiki/wiki-import-wizard"
+import {
   Breadcrumb,
   BreadcrumbItem,
   BreadcrumbLink,
@@ -25,7 +31,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet"
-import { SidebarTrigger } from "@/components/ui/sidebar"
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { buildWikiBreadcrumbs, type WikiNodeRow } from "@/lib/wiki"
 import { buildNumericWikiPath, resolveNumericWikiPath } from "@/lib/wiki-paths"
 import {
@@ -66,56 +72,101 @@ function WikiPagesDrawer({
 }) {
   const { pathname, path, selectedRepositorySlug, suppressed } =
     useWikiPageNavigation(nodes)
+  const { openMobile, setOpenMobile } = useSidebar()
   const [open, setOpen] = useState(false)
+  const [create, setCreate] = useState<WikiDrawerCreateRequest | null>(null)
 
   useEffect(() => {
     setOpen(false)
   }, [pathname])
 
+  useEffect(() => {
+    if (openMobile) setOpen(false)
+  }, [openMobile])
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen)
+    if (nextOpen) setOpenMobile(false)
+  }
+
+  function requestCreate(request: WikiDrawerCreateRequest) {
+    setOpen(false)
+    setCreate(request)
+  }
+
   if (suppressed) return null
 
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-1.5 px-2.5 lg:hidden"
-          aria-expanded={open}
-          aria-controls="wiki-pages-drawer"
+    <WikiDrawerCreateContext.Provider value={requestCreate}>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
+        <SheetTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 gap-1.5 px-2.5 lg:hidden"
+            aria-expanded={open}
+            aria-controls="wiki-pages-drawer"
+          >
+            <ListTreeIcon className="size-4" />
+            Pages
+          </Button>
+        </SheetTrigger>
+        <SheetContent
+          id="wiki-pages-drawer"
+          side="left"
+          showCloseButton={false}
+          className="w-72 max-w-[85vw] gap-0 bg-sidebar p-0 sm:max-w-none"
+          onClickCapture={(event) => {
+            if (event.target instanceof Element && event.target.closest("a")) {
+              setOpen(false)
+            }
+          }}
         >
-          <ListTreeIcon className="size-4" />
-          Pages
-        </Button>
-      </SheetTrigger>
-      <SheetContent
-        id="wiki-pages-drawer"
-        side="left"
-        showCloseButton={false}
-        className="w-72 max-w-[85vw] gap-0 bg-sidebar p-0 sm:max-w-none"
-        onClickCapture={(event) => {
-          if (event.target instanceof Element && event.target.closest("a")) {
-            setOpen(false)
-          }
-        }}
-      >
-        <SheetHeader className="sr-only">
-          <SheetTitle>Pages</SheetTitle>
-          <SheetDescription>
-            Wiki page tree, editor mode, and other wiki controls.
-          </SheetDescription>
-        </SheetHeader>
-        <WikiRepositorySidebar
-          variant="drawer"
-          nodes={nodes}
-          archivedNodes={archivedNodes}
-          activePath={path.join("/")}
-          selectedRepositorySlug={selectedRepositorySlug}
-          canManageWiki={canManageWiki}
+          <SheetHeader className="sr-only">
+            <SheetTitle>Pages</SheetTitle>
+            <SheetDescription>
+              Wiki page tree, editor mode, and other wiki controls.
+            </SheetDescription>
+          </SheetHeader>
+          <WikiRepositorySidebar
+            variant="drawer"
+            nodes={nodes}
+            archivedNodes={archivedNodes}
+            activePath={path.join("/")}
+            selectedRepositorySlug={selectedRepositorySlug}
+            canManageWiki={canManageWiki}
+          />
+        </SheetContent>
+      </Sheet>
+      {create?.dialog === "ai-create" ? (
+        <WikiImportWizardDialog
+          nodes={create.nodes}
+          parentId={create.folder.id}
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setCreate(null)
+          }}
+          showTrigger={false}
         />
-      </SheetContent>
-    </Sheet>
+      ) : create ? (
+        <WikiCreateWizardDialog
+          nodes={create.nodes}
+          parentId={create.folder.id}
+          defaultType={create.dialog === "folder" ? "folder" : "page"}
+          allowedTypes={create.dialog === "folder" ? ["folder"] : ["page"]}
+          labels={
+            create.dialog === "folder" ? { folder: "Group" } : { page: "Page" }
+          }
+          dialogTitle={create.dialog === "folder" ? "Add Group" : "Add Page"}
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setCreate(null)
+          }}
+          showTrigger={false}
+        />
+      ) : null}
+    </WikiDrawerCreateContext.Provider>
   )
 }
 
