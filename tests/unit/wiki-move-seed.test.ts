@@ -6,6 +6,7 @@ import { isAllowedWikiMoveUrl, PRODUCTION_PROJECT_REF } from "@/lib/wiki-move"
 import {
   compareCounts,
   parseCsv,
+  assertSafeTarget,
   parseSeedArgs,
   planSeed,
   resolveTarget,
@@ -218,11 +219,19 @@ describe("wiki-move re-seed plan", () => {
 })
 
 describe("wiki-move seed CLI target", () => {
-  it("requires --env local|staging and refuses production", () => {
-    expect(() => parseSeedArgs([])).toThrow(/--env local\|staging/)
-    expect(() => parseSeedArgs(["--env", "prod"])).toThrow(/not allowed/)
-    expect(() => parseSeedArgs(["--env", "production"])).toThrow(/not allowed/)
-    expect(() => parseSeedArgs(["--env", "dev"])).toThrow(/not allowed/)
+  it("requires --env local|staging|prod and guards production", () => {
+    expect(() => parseSeedArgs([])).toThrow(/--env local\|staging\|prod/)
+    expect(() => parseSeedArgs(["--env", "prod"])).toThrow(/--confirm/)
+    expect(() => parseSeedArgs(["--env", "production"])).toThrow(/--env local\|staging\|prod/)
+    expect(() => parseSeedArgs(["--env", "dev"])).toThrow(/--env local\|staging\|prod/)
+    expect(parseSeedArgs(["--env", "prod", "--confirm"])).toMatchObject({
+      env: "prod",
+      confirm: true,
+      apply: false,
+    })
+    expect(
+      parseSeedArgs(["--env", "prod", "--confirm", "--apply"])
+    ).toMatchObject({ env: "prod", confirm: true, apply: true })
     expect(
       resolveTarget("local", {
         NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
@@ -247,6 +256,26 @@ describe("wiki-move seed CLI target", () => {
         CANOPY_STAGING_SUPABASE_SERVICE_ROLE_KEY: "key",
       })
     ).toThrow(/expected/)
+    expect(() =>
+      resolveTarget("prod", {
+        CANOPY_PROD_SUPABASE_URL: "https://other.supabase.co",
+        CANOPY_PROD_SUPABASE_SERVICE_ROLE_KEY: "key",
+      })
+    ).toThrow(/canopy-hub-prod/)
+    const prod = resolveTarget("prod", {
+      CANOPY_PROD_SUPABASE_URL: `https://${PRODUCTION_PROJECT_REF}.supabase.co`,
+      CANOPY_PROD_SUPABASE_SERVICE_ROLE_KEY: "key",
+    })
+    expect(prod.ref).toBe(PRODUCTION_PROJECT_REF)
+    expect(() => assertSafeTarget(prod)).not.toThrow()
+    expect(() =>
+      assertSafeTarget({
+        env: "prod",
+        url: "https://other.supabase.co",
+        key: "key",
+        ref: PRODUCTION_PROJECT_REF,
+      })
+    ).toThrow(/canopy-hub-prod/)
   })
 })
 

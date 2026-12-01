@@ -6,11 +6,12 @@ import {
   type WikiMoveSource,
 } from "./wiki-move"
 
-export type WikiMoveEnv = "local" | "staging"
+export type WikiMoveEnv = "local" | "staging" | "prod"
 
 export type SeedCliOptions = {
   env: WikiMoveEnv
   apply: boolean
+  confirm: boolean
   csv: string
   counts: string
 }
@@ -22,26 +23,36 @@ export function parseSeedArgs(argv: string[]): SeedCliOptions {
   const args = [...argv]
   let env: string | undefined
   let apply = false
+  let confirm = false
   let csv = DEFAULT_SEED_CSV
   let counts = DEFAULT_SEED_COUNTS
   while (args.length) {
     const arg = args.shift()
     if (arg === "--apply") apply = true
+    else if (arg === "--confirm") confirm = true
     else if (arg === "--env") env = args.shift()
     else if (arg === "--csv") csv = args.shift() ?? csv
     else if (arg === "--counts") counts = args.shift() ?? counts
     else {
       throw new Error(
-        `Invalid argument: ${arg}. Usage: wiki-move-seed.ts --env local|staging [--apply] [--csv path] [--counts path]`
+        `Invalid argument: ${arg}. Usage: wiki-move-seed.ts --env local|staging|prod [--apply] [--confirm] [--csv path] [--counts path]`
       )
     }
   }
+  if (env === "prod") {
+    if (!confirm) {
+      throw new Error(
+        "Refusing to run against production without --env prod --confirm."
+      )
+    }
+    return { env, apply, confirm, csv, counts }
+  }
   if (env !== "local" && env !== "staging") {
     throw new Error(
-      "Refusing to run: --env local|staging is required. Other values are not allowed."
+      "Refusing to run: --env local|staging|prod is required. Production also needs --confirm."
     )
   }
-  return { env, apply, csv, counts }
+  return { env, apply, confirm, csv, counts }
 }
 
 export type UnreadableFlag = "no_access" | "not_crawled" | null
@@ -436,10 +447,32 @@ export function resolveTarget(
   env: string | undefined,
   processEnv: Record<string, string | undefined>
 ): ResolvedTarget {
-  if (env !== "local" && env !== "staging") {
+  if (env !== "local" && env !== "staging" && env !== "prod") {
     throw new Error(
-      "Refusing to run: --env local|staging is required. Other values are not allowed."
+      "Refusing to run: --env local|staging|prod is required. Production also needs --confirm."
     )
+  }
+
+  if (env === "prod") {
+    const url = processEnv.CANOPY_PROD_SUPABASE_URL ?? ""
+    const key = processEnv.CANOPY_PROD_SUPABASE_SERVICE_ROLE_KEY ?? ""
+    if (!url || !key) {
+      throw new Error(
+        "Production credentials not configured (CANOPY_PROD_SUPABASE_URL / CANOPY_PROD_SUPABASE_SERVICE_ROLE_KEY)."
+      )
+    }
+    let host = ""
+    try {
+      host = new URL(url).hostname
+    } catch {
+      throw new Error("Production Supabase URL is invalid.")
+    }
+    if (host !== `${PRODUCTION_PROJECT_REF}.supabase.co`) {
+      throw new Error(
+        "Refusing to run: production URL host is not the canopy-hub-prod project."
+      )
+    }
+    return { env, url, key, ref: PRODUCTION_PROJECT_REF }
   }
 
   if (env === "local") {
@@ -494,6 +527,21 @@ export function resolveTarget(
 }
 
 export function assertSafeTarget(target: ResolvedTarget) {
+  if (target.env === "prod") {
+    let host = ""
+    try {
+      host = new URL(target.url).hostname
+    } catch {
+      throw new Error("Production Supabase URL is invalid.")
+    }
+    if (
+      target.ref !== PRODUCTION_PROJECT_REF ||
+      host !== `${PRODUCTION_PROJECT_REF}.supabase.co`
+    ) {
+      throw new Error("Refusing to run: target is not the canopy-hub-prod project.")
+    }
+    return
+  }
   const haystack = `${target.url} ${target.ref} ${target.env}`
   if (containsProductionRef(haystack)) {
     throw new Error("Refusing to run against production.")

@@ -133,9 +133,16 @@ async function main() {
     loadEnvFile(path.resolve(process.cwd(), ".env.test.local"))
     loadEnvFile(path.resolve(process.cwd(), ".env.local"))
   }
+  if (options.env === "prod") {
+    loadEnvFile(path.resolve(process.cwd(), ".env"))
+    loadEnvFile(path.resolve(process.cwd(), ".env.production.local"))
+  }
   const target = resolveTarget(options.env, process.env)
   assertSafeTarget(target)
-  if (options.env === "staging") {
+  if (options.env === "prod") {
+    console.log("Target project: canopy-hub-prod.")
+    console.log("Confirmed production. Dry run unless --apply is also set.")
+  } else if (options.env === "staging") {
     console.log(`Target project ref: ${STAGING_PROJECT_REF}`)
     console.log("Confirmed staging project, not production.")
   } else {

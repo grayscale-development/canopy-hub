@@ -10,8 +10,7 @@
 
 ## Production freeze and release
 
-- Production is 2.1.1 on `main`. Do not merge to `main` or change production schema, data, deployments, or environment without Zach's go on [issue 52](https://github.com/grayscale-development/canopy-hub/issues/52).
-- Keep the `package.json` version at 2.1.1 until the issue 52 release bump; login reads it. Follow `RELEASING.md` and issue 52 for the version bump, release notes, migration history repair, wiki link rewrite, and Milo index.
+- Production is 2.2.0 on `main` until 2.2.1 is deployed. Follow `RELEASING.md` for the version bump, release notes, and publishing the note in the wiki after deploy. Do not change production schema, data, deployments, or environment without Zach's go.
 - The daily alerts cron ships in `vercel.json` but stays inert until production scan settings are configured after Zach's go on issue 52; see `docs/wiki-duplicates.md`. Do not add production scan settings in feature work.
 
 ## QA
