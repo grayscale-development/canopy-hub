@@ -636,7 +636,7 @@ export function WikiMoveTracker({
         needsRecheck: false,
         version: item.version + 1,
       },
-      "Marked transferred",
+      "Transferred to Hub",
       async () => {
         const supabase = createSupabaseBrowserClient()
         const { data: version, error } = await supabase.rpc(
@@ -1122,8 +1122,8 @@ function WikiMoveRow({
         ) : (
           <TooltipProvider delayDuration={300} skipDelayDuration={400} disableHoverableContent>
             <IconAction
-              label={`Mark transferred: ${item.title}`}
-              tooltip="Mark transferred"
+              label={`Transferred to Hub: ${item.title}`}
+              tooltip="Transferred to Hub"
               disabled={pending}
               onClick={(event) => onOpen("moved", event)}
             >

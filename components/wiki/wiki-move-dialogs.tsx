@@ -179,7 +179,7 @@ function MovedDialog({
   return (
     <form onSubmit={submit} className="grid gap-4">
       <DialogHeader>
-        <DialogTitle>Mark transferred</DialogTitle>
+        <DialogTitle>Transferred to Hub</DialogTitle>
         <DialogDescription>
           Optional: choose the Hub page this replaced. {item.title}
         </DialogDescription>

@@ -113,7 +113,7 @@ async function openItem(page: Page, item: MoveItem) {
   const dept = item.department_id ?? "unassigned"
   await openMove(page, `dept=${dept}&q=${encodeURIComponent(item.title)}`)
   await expect(
-    page.getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
+    page.getByRole("button", { name: `Transferred to Hub: ${item.title}`, exact: true })
   ).toBeVisible()
 }
 
@@ -208,7 +208,7 @@ test("users without wiki.manage cannot open the page or see the link", async ({
     })
   ).toBeVisible()
   await expect(page.getByRole("link", { name: "Wiki move" })).toHaveCount(0)
-  await expect(page.getByRole("button", { name: /Mark transferred:/ })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: /Transferred to Hub:/ })).toHaveCount(0)
 })
 
 test("marks an item moved and undoes it", async ({ page }) => {
@@ -218,15 +218,15 @@ test("marks an item moved and undoes it", async ({ page }) => {
     await signIn(page, MANAGER)
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Transferred to Hub: ${item.title}`, exact: true })
       .click()
-    const dialog = page.getByRole("dialog", { name: "Mark transferred" })
+    const dialog = page.getByRole("dialog", { name: "Transferred to Hub" })
     await expect(dialog.getByRole("button", { name: "Save" })).toBeEnabled()
     await dialog.getByRole("button", { name: "Save" }).click()
-    await expect(page.getByText("Marked transferred")).toBeVisible()
+    await expect(page.getByText("Transferred to Hub")).toBeVisible()
     await expect(
       page.getByRole("button", {
-        name: `Mark transferred: ${item.title}`,
+        name: `Transferred to Hub: ${item.title}`,
         exact: true,
       })
     ).toHaveCount(0)
@@ -234,7 +234,7 @@ test("marks an item moved and undoes it", async ({ page }) => {
     await expect(page.getByText("Undone")).toBeVisible()
     await expect(
       page.getByRole("button", {
-        name: `Mark transferred: ${item.title}`,
+        name: `Transferred to Hub: ${item.title}`,
         exact: true,
       })
     ).toBeVisible()
@@ -322,13 +322,13 @@ test("a stale version tells the manager to use Change", async ({ page }) => {
     await openItem(page, item)
     await openItem(other, item)
     await page
-      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Transferred to Hub: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark transferred" })
+      .getByRole("dialog", { name: "Transferred to Hub" })
       .getByRole("button", { name: "Save" })
       .click()
-    await expect(page.getByText("Marked transferred")).toBeVisible()
+    await expect(page.getByText("Transferred to Hub")).toBeVisible()
     await other
       .getByRole("button", { name: `Not needed: ${item.title}`, exact: true })
       .click()
@@ -386,15 +386,15 @@ test("phone toasts sit below the header and above Ask Milo", async ({
     await page.setViewportSize({ width: 390, height: 844 })
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Transferred to Hub: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark transferred" })
+      .getByRole("dialog", { name: "Transferred to Hub" })
       .getByRole("button", { name: "Save" })
       .click()
     const toast = page
       .locator("[data-sonner-toast]")
-      .filter({ hasText: "Marked transferred" })
+      .filter({ hasText: "Transferred to Hub" })
     await expect(toast).toBeVisible()
     await expect
       .poll(async () => {
@@ -428,7 +428,7 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
     })
     await openMove(page)
     await expect(
-      page.getByRole("button", { name: /Mark transferred:/ }).first()
+      page.getByRole("button", { name: /Transferred to Hub:/ }).first()
     ).toBeVisible()
     await expect(page.locator("#wiki-move-progress")).toBeVisible()
     await expect(page.getByRole("progressbar")).toHaveCount(0)
@@ -451,7 +451,7 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
       )
       expect(await crumb.innerText()).toBe("Wiki move")
       const box = await page
-        .getByRole("button", { name: /Mark transferred:/ })
+        .getByRole("button", { name: /Transferred to Hub:/ })
         .first()
         .boundingBox()
       expect(box?.width ?? 0).toBeGreaterThanOrEqual(39)
@@ -480,7 +480,7 @@ test("list and dialogs have no serious axe violations", async ({ page }) => {
       await expect(page.getByRole("dialog")).toHaveCount(0)
     }
 
-    await openDialog(/Mark transferred:/, "Mark transferred")
+    await openDialog(/Transferred to Hub:/, "Transferred to Hub")
     await openDialog(/Not needed:/, "Not needed")
     await openDialog(/Send to another team:/, "Send to another team")
   }
@@ -498,16 +498,16 @@ test("captures desktop and phone review screenshots", async ({ page }) => {
     await signIn(page, MANAGER)
     await openMove(page)
     await expect(
-      page.getByRole("button", { name: /Mark transferred:/ }).first()
+      page.getByRole("button", { name: /Transferred to Hub:/ }).first()
     ).toBeVisible()
     await capture(page, "default-list")
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page
-      .getByRole("button", { name: /Mark transferred:/ })
+      .getByRole("button", { name: /Transferred to Hub:/ })
       .first()
       .click()
-    await expect(page.getByRole("dialog", { name: "Mark transferred" })).toBeVisible()
+    await expect(page.getByRole("dialog", { name: "Transferred to Hub" })).toBeVisible()
     await capture(page, "dialog-moved")
     await page.keyboard.press("Escape")
 
@@ -541,17 +541,17 @@ test("captures desktop and phone review screenshots", async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 })
     await openItem(page, item)
     await page
-      .getByRole("button", { name: `Mark transferred: ${item.title}`, exact: true })
+      .getByRole("button", { name: `Transferred to Hub: ${item.title}`, exact: true })
       .click()
     await page
-      .getByRole("dialog", { name: "Mark transferred" })
+      .getByRole("dialog", { name: "Transferred to Hub" })
       .getByRole("button", { name: "Save" })
       .click()
-    await expect(page.getByText("Marked transferred")).toBeVisible()
+    await expect(page.getByText("Transferred to Hub")).toBeVisible()
     await expect(page.locator("[data-slot=dialog-overlay]")).toHaveCount(0)
     await expect(page.getByRole("dialog")).toHaveCount(0)
     await capture(page, "toast-undo")
-    await expect(page.getByText("Marked transferred")).toBeHidden({ timeout: 20_000 })
+    await expect(page.getByText("Transferred to Hub")).toBeHidden({ timeout: 20_000 })
     await page.getByRole("combobox", { name: "Status" }).click()
     await page.getByRole("option", { name: "Done", exact: true }).click()
     await expect(

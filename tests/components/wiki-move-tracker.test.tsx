@@ -238,13 +238,13 @@ describe("wiki move tracker", () => {
     expect(save).toBeEnabled()
   })
 
-  it("lets Mark transferred save with no Hub page", async () => {
+  it("lets Transferred to Hub save with no Hub page", async () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     )
-    expect(screen.getByRole("dialog", { name: "Mark transferred" })).toBeVisible()
+    expect(screen.getByRole("dialog", { name: "Transferred to Hub" })).toBeVisible()
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled()
   })
 
@@ -252,18 +252,18 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
 
     expect(
-      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.queryByRole("button", { name: "Transferred to Hub: Funding checklist" })
     ).toBeNull()
     expect(
       screen.getByText("1 of 1 items done · 1 transferred · 0 not needed")
     ).toBeInTheDocument()
     expect(toast.success).toHaveBeenCalledWith(
-      "Marked transferred",
+      "Transferred to Hub",
       expect.objectContaining({
         action: expect.objectContaining({ label: "Undo" }),
       })
@@ -277,7 +277,7 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
 
@@ -291,7 +291,7 @@ describe("wiki move tracker", () => {
       vi.mocked(toast.success).mock.calls.at(-1)?.[1]?.action
     ).toBeUndefined()
     expect(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     ).toBeVisible()
     expect(supabaseState.settled).toBe(false)
   })
@@ -300,7 +300,7 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
     const toastId = clickUndo()
@@ -314,7 +314,7 @@ describe("wiki move tracker", () => {
       "Could not save that change. Refresh and try again."
     )
     expect(
-      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.queryByRole("button", { name: "Transferred to Hub: Funding checklist" })
     ).toBeNull()
     expect(toast.dismiss).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith(
@@ -328,16 +328,16 @@ describe("wiki move tracker", () => {
     supabaseState.error = { message: "nope" }
     renderTracker([row()])
     await user.click(
-      screen.getByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.getByRole("button", { name: "Transferred to Hub: Funding checklist" })
     )
     await user.click(screen.getByRole("button", { name: "Save" }))
     expect(
-      screen.queryByRole("button", { name: "Mark transferred: Funding checklist" })
+      screen.queryByRole("button", { name: "Transferred to Hub: Funding checklist" })
     ).toBeNull()
     supabaseState.release()
     expect(
       await screen.findByRole("button", {
-        name: "Mark transferred: Funding checklist",
+        name: "Transferred to Hub: Funding checklist",
       })
     ).toBeVisible()
     expect(screen.getByRole("alert")).toHaveTextContent(
@@ -394,7 +394,7 @@ describe("wiki move tracker", () => {
     const user = userEvent.setup()
     renderTracker([row()])
     const mark = screen.getByRole("button", {
-      name: "Mark transferred: Funding checklist",
+      name: "Transferred to Hub: Funding checklist",
     })
     const drop = screen.getByRole("button", {
       name: "Not needed: Funding checklist",
@@ -407,7 +407,7 @@ describe("wiki move tracker", () => {
     }
 
     await user.hover(mark)
-    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Mark transferred$/)
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Transferred to Hub$/)
     expect(screen.getAllByRole("tooltip")).toHaveLength(1)
 
     await user.hover(drop)
