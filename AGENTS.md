@@ -10,8 +10,7 @@
 
 ## Production freeze and release
 
-- Production is 2.1.1 on `main`. Do not merge to `main` or change production schema, data, deployments, or environment without Zach's go on [issue 52](https://github.com/grayscale-development/canopy-hub/issues/52).
-- Keep the `package.json` version at 2.1.1 until the issue 52 release bump; login reads it. Follow `RELEASING.md` and issue 52 for the version bump, release notes, migration history repair, wiki link rewrite, and Milo index.
+- Production is 2.2.0 on `main` until 2.2.1 is deployed. Follow `RELEASING.md` for the version bump, release notes, and publishing the note in the wiki after deploy. Do not change production schema, data, deployments, or environment without Zach's go.
 - The daily alerts cron ships in `vercel.json` but stays inert until production scan settings are configured after Zach's go on issue 52; see `docs/wiki-duplicates.md`. Do not add production scan settings in feature work.
 
 ## QA
@@ -23,6 +22,20 @@
 
 - Simplicity first. Reuse the hub2 design system in `components/ui` and existing sidebar and accessory patterns; avoid one-off styling and new chrome.
 - Use inline page-name links in Milo and wiki text, without leftover `[n]` markers or raw paths. Keep empty states and pills compact.
+
+## Review notes
+
+From the wiki move tracker review. Apply these on the next similar change.
+
+- A fixed-height header cannot use a wrapping breadcrumb. `BreadcrumbList` wraps (`flex-wrap`, `wrap-break-word`). At 390px the current page title breaks onto a second line and sits beside the header actions. Keep that crumb `whitespace-nowrap` and `truncate`, and look at the phone header before calling the layout done.
+- The department filter lists teams that have items. Pin Unassigned first only while it has items, and do not default the page to an empty Unassigned list. The send picker still lists every department.
+- Load crawl flags (`needs_recheck`, `missing_from_crawl`) and show them. A focus refresh that hashes only `version` misses a re-seed, because the seed does not bump `version`.
+- Escape CSV formula characters before quoting, including a `=`, `+`, `-`, or `@` after leading whitespace.
+- An optimistic row has to match the RPC. Sending to Unassigned clears `department_title_snapshot`.
+- Page a PostgREST read with a unique order (`created_at`, `id`). `created_at` alone can skip or repeat rows past 1,000.
+- Re-check an external href against the allowlist on the client. A database check is not enough for the rendered link.
+- Persist filter picks under `wiki-move-filters:<userId>`. Skip read and write when the user id is missing or blank so we do not share a `wiki-move-filters:` key. Treat bad JSON, missing fields, and an unknown status as no saved picks. Catch quota and private-mode errors so storage cannot break the page.
+- When changing a filter default, update every parse path. A leftover occupancy fallback (`defaultDepartmentId`) on popstate or an empty URL will quietly restore Unassigned after the page default has moved to All.
 
 <!-- BEGIN:nextjs-agent-rules -->
 

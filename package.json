@@ -1,6 +1,6 @@
 {
   "name": "canopy-hub",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "type": "module",
   "private": true,
   "scripts": {
@@ -20,6 +20,7 @@
     "test:db:seed": "tsx tests/setup/seed-local-supabase.ts",
     "test:milo-evals": "node scripts/run-milo-evals.mjs",
     "feedback": "tsx scripts/feedback.ts",
+    "wiki-move-seed": "tsx scripts/wiki-move-seed.ts",
     "test:db": "node scripts/wait-local-supabase.mjs && npx --yes supabase@2.67.1 db reset --local && node scripts/wait-local-supabase.mjs && corepack pnpm test:db:seed && node scripts/run-db-tests.mjs",
     "test:e2e": "playwright test",
     "test:e2e:install": "playwright install --with-deps chromium",

@@ -79,7 +79,7 @@ export default async function RootLayout({
               {children}
             </WikiChatModalProvider>
           </TooltipProvider>
-          <Toaster position="top-center" offset={24} />
+          <Toaster />
         </ThemeProvider>
       </body>
     </html>

@@ -139,6 +139,8 @@ vi.mock("@/lib/wiki", () => ({
 }))
 vi.mock("@/lib/wiki-paths", () => ({
   buildNumericWikiPath: vi.fn(() => "1"),
+  isReservedWikiSegment: (segment: string) =>
+    segment === "tags" || segment === "move",
   resolveNumericWikiPath: vi.fn(() => null),
 }))
 vi.mock("@/lib/wiki-repositories", () => ({

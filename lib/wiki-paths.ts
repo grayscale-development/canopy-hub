@@ -6,6 +6,13 @@ import {
   type WikiTreeNode,
 } from "@/lib/wiki"
 
+/** Segments the catch-all wiki route must not resolve as a page id. */
+export const WIKI_RESERVED_SEGMENTS = ["tags", "move"] as const
+
+export function isReservedWikiSegment(segment: string) {
+  return (WIKI_RESERVED_SEGMENTS as readonly string[]).includes(segment)
+}
+
 export function buildNumericWikiPath(nodes: WikiNodeRow[], node: WikiNodeRow) {
   return buildWikiBreadcrumbs(nodes, node)
     .map((item) => item.short_id)

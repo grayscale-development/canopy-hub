@@ -1,5 +1,10 @@
-import { buildNumericWikiPath, resolveNumericWikiPath } from "@/lib/wiki-paths"
+import {
+  buildNumericWikiPath,
+  isReservedWikiSegment,
+  resolveNumericWikiPath,
+} from "@/lib/wiki-paths"
 import { notFound, redirect } from "next/navigation"
+import type { Metadata } from "next"
 
 import {
   WikiEditModeGate,
@@ -48,8 +53,13 @@ import {
   type WikiRevisionMetadata,
 } from "@/lib/wiki"
 
-export const metadata = {
-  title: "Wiki",
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ path?: string[] }>
+}): Promise<Metadata> {
+  await params
+  return { title: "Wiki" }
 }
 
 function getAuthUserDisplayName(user: {
@@ -212,7 +222,11 @@ export default async function WikiPage({
   searchParams,
 }: {
   params: Promise<{ path?: string[] }>
-  searchParams: Promise<{ revision?: string; tag?: string; section?: string }>
+  searchParams: Promise<{
+    revision?: string
+    tag?: string
+    section?: string
+  }>
 }) {
   const supabase = await createSupabaseServerClient()
   const {
@@ -251,7 +265,9 @@ export default async function WikiPage({
     throw error
   }
   const isTagsDirectory = path.length === 1 && path[0] === "tags"
-  if (canManageWiki && path.length && !isTagsDirectory) {
+  const reservedSegment =
+    path.length === 1 && isReservedWikiSegment(path[0] ?? "")
+  if (canManageWiki && path.length && !reservedSegment) {
     const archived = await fetchArchivedWikiNodes(supabase)
     const allNodes = [
       ...nodes.filter((item) => item.status !== "archived"),
@@ -279,7 +295,7 @@ export default async function WikiPage({
     }
   }
   const [pageData, ordinaryTags] = await Promise.all([
-    path.length && !isTagsDirectory ? fetchWikiPageData(supabase, path) : null,
+    path.length && !reservedSegment ? fetchWikiPageData(supabase, path) : null,
     isTagsDirectory ? [] : fetchWikiTags(supabase),
   ])
   // Cleanup must include every tag and every page, including drafts and archives.
@@ -330,7 +346,7 @@ export default async function WikiPage({
     WikiRevisionMetadata,
     "author"
   >[]
-  if (path.length && !isTagsDirectory && !pageData) notFound()
+  if (path.length && !reservedSegment && !pageData) notFound()
   if (pageData && pageData.path !== path.join("/")) {
     const search = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {

@@ -122,6 +122,7 @@ Keep new UI consistent with the current product dashboard style:
 - Do not commit secrets from `.env.local`.
 - Use migrations for schema changes and keep Supabase RPC contracts aligned with TypeScript row interfaces.
 - Run `pnpm typecheck` and `pnpm lint` after meaningful code changes when time allows.
+- Follow the review notes in `AGENTS.md` (phone header crumbs, department filters, crawl flags, CSV escaping, optimistic rows, paged reads, and client link allowlists).
 
 ## Useful Docs In This Repo
 
