@@ -57,7 +57,7 @@ export async function signInAsSeededUser(page: Page, email: string) {
     stored.map((cookie) => ({
       name: cookie.name,
       value: cookie.value,
-      url: "http://127.0.0.1:3000",
+      url: process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3000",
     }))
   )
 }

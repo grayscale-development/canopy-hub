@@ -1,12 +1,19 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
+import { ListTreeIcon } from "lucide-react"
 
 import { WikiAlerts } from "@/components/wiki/wiki-alerts"
 import { Button } from "@/components/ui/button"
 import { WikiRepositorySidebar } from "@/components/wiki/wiki-repository-sidebar"
+import {
+  WikiDrawerCreateContext,
+  type WikiDrawerCreateRequest,
+} from "@/components/wiki/wiki-add-menu"
+import { WikiCreateWizardDialog } from "@/components/wiki/wiki-management-controls"
+import { WikiImportWizardDialog } from "@/components/wiki/wiki-import-wizard"
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -16,7 +23,15 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb"
 import { Separator } from "@/components/ui/separator"
-import { SidebarTrigger } from "@/components/ui/sidebar"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet"
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { buildWikiBreadcrumbs, type WikiNodeRow } from "@/lib/wiki"
 import { buildNumericWikiPath, resolveNumericWikiPath } from "@/lib/wiki-paths"
 import {
@@ -29,6 +44,130 @@ function getWikiPathSegments(pathname: string) {
     .replace(/^\/wiki\/?/, "")
     .split("/")
     .filter(Boolean)
+}
+
+function useWikiPageNavigation(nodes: WikiNodeRow[]) {
+  const pathname = usePathname()
+  const path = getWikiPathSegments(pathname)
+  const node = resolveNumericWikiPath(nodes, path)?.node
+  const root = node ? buildWikiBreadcrumbs(nodes, node)[0] : null
+  const selectedRepositorySlug =
+    (root && getWikiRepositoryByShortId(root.short_id)?.slug) ??
+    getDefaultWikiRepository().slug
+  // The move tracker is a full-width tool. Nano Wiki has no page tree.
+  const suppressed =
+    pathname === "/wiki/move" || selectedRepositorySlug === "nano-wiki"
+
+  return { pathname, path, selectedRepositorySlug, suppressed }
+}
+
+function WikiPagesDrawer({
+  nodes,
+  archivedNodes = [],
+  canManageWiki = false,
+}: {
+  nodes: WikiNodeRow[]
+  archivedNodes?: WikiNodeRow[]
+  canManageWiki?: boolean
+}) {
+  const { pathname, path, selectedRepositorySlug, suppressed } =
+    useWikiPageNavigation(nodes)
+  const { openMobile, setOpenMobile } = useSidebar()
+  const [open, setOpen] = useState(false)
+  const [create, setCreate] = useState<WikiDrawerCreateRequest | null>(null)
+
+  useEffect(() => {
+    setOpen(false)
+  }, [pathname])
+
+  useEffect(() => {
+    if (openMobile) setOpen(false)
+  }, [openMobile])
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen)
+    if (nextOpen) setOpenMobile(false)
+  }
+
+  function requestCreate(request: WikiDrawerCreateRequest) {
+    setOpen(false)
+    setCreate(request)
+  }
+
+  if (suppressed) return null
+
+  return (
+    <WikiDrawerCreateContext.Provider value={requestCreate}>
+      <Sheet open={open} onOpenChange={handleOpenChange}>
+        <SheetTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 gap-1.5 px-2.5 lg:hidden"
+            aria-expanded={open}
+            aria-controls="wiki-pages-drawer"
+          >
+            <ListTreeIcon className="size-4" />
+            Pages
+          </Button>
+        </SheetTrigger>
+        <SheetContent
+          id="wiki-pages-drawer"
+          side="left"
+          showCloseButton={false}
+          className="w-72 max-w-[85vw] gap-0 bg-sidebar p-0 sm:max-w-none"
+          onClickCapture={(event) => {
+            if (event.target instanceof Element && event.target.closest("a")) {
+              setOpen(false)
+            }
+          }}
+        >
+          <SheetHeader className="sr-only">
+            <SheetTitle>Pages</SheetTitle>
+            <SheetDescription>
+              Wiki page tree, editor mode, and other wiki controls.
+            </SheetDescription>
+          </SheetHeader>
+          <WikiRepositorySidebar
+            variant="drawer"
+            nodes={nodes}
+            archivedNodes={archivedNodes}
+            activePath={path.join("/")}
+            selectedRepositorySlug={selectedRepositorySlug}
+            canManageWiki={canManageWiki}
+          />
+        </SheetContent>
+      </Sheet>
+      {create?.dialog === "ai-create" ? (
+        <WikiImportWizardDialog
+          nodes={create.nodes}
+          parentId={create.folder.id}
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setCreate(null)
+          }}
+          showTrigger={false}
+        />
+      ) : create ? (
+        <WikiCreateWizardDialog
+          nodes={create.nodes}
+          parentId={create.folder.id}
+          defaultType={create.dialog === "folder" ? "folder" : "page"}
+          allowedTypes={create.dialog === "folder" ? ["folder"] : ["page"]}
+          labels={
+            create.dialog === "folder" ? { folder: "Group" } : { page: "Page" }
+          }
+          dialogTitle={create.dialog === "folder" ? "Add Group" : "Add Page"}
+          open
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setCreate(null)
+          }}
+          showTrigger={false}
+        />
+      ) : null}
+    </WikiDrawerCreateContext.Provider>
+  )
 }
 
 function WikiBreadcrumbs({ breadcrumbs }: { breadcrumbs: WikiNodeRow[] }) {
@@ -87,7 +226,7 @@ export function WikiHeader({
   archivedNodes?: WikiNodeRow[]
   canManageWiki?: boolean
 }) {
-  const pathname = usePathname()
+  const { pathname } = useWikiPageNavigation(nodes)
   const path = getWikiPathSegments(pathname)
   const node = resolveNumericWikiPath(nodes, path)?.node
   const breadcrumbs = node ? buildWikiBreadcrumbs(nodes, node) : []
@@ -98,6 +237,11 @@ export function WikiHeader({
   return (
     <header className="flex h-16 shrink-0 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
       <SidebarTrigger className="-ml-1" />
+      <WikiPagesDrawer
+        nodes={nodes}
+        archivedNodes={archivedNodes}
+        canManageWiki={canManageWiki}
+      />
       <Separator
         orientation="vertical"
         className="mr-1 sm:mr-2 data-vertical:h-4 data-vertical:self-auto"
@@ -170,61 +314,26 @@ export function WikiRepositoryNavigation({
   archivedNodes?: WikiNodeRow[]
   canManageWiki: boolean
 }) {
-  const [pagesOpen, setPagesOpen] = useState(false)
-  const pathname = usePathname()
-  // The move tracker is a full-width tool, not a wiki page, so hide the
-  // repository tree and the mobile Pages toggle. Other wiki routes keep both.
-  if (pathname === "/wiki/move") {
-    return null
-  }
-  const path = getWikiPathSegments(pathname)
-  const node = resolveNumericWikiPath(nodes, path)?.node
-  const root = node ? buildWikiBreadcrumbs(nodes, node)[0] : null
-  const selectedRepositorySlug =
-    (root && getWikiRepositoryByShortId(root.short_id)?.slug) ??
-    getDefaultWikiRepository().slug
+  const { pathname, path, selectedRepositorySlug, suppressed } =
+    useWikiPageNavigation(nodes)
 
-  if (selectedRepositorySlug === "nano-wiki") {
-    return null
-  }
+  if (suppressed) return null
 
-  const navigation = (
-    <WikiRepositorySidebar
-      nodes={nodes}
-      archivedNodes={archivedNodes}
-      activePath={path.join("/")}
-      selectedRepositorySlug={selectedRepositorySlug}
-      canManageWiki={canManageWiki}
-    />
-  )
   return (
     <div
       className={
         pathname === "/wiki/tags"
-          ? "hidden min-h-0 lg:block"
-          : "min-h-0 shrink-0"
+          ? "hidden min-h-0 lg:block lg:h-full"
+          : "hidden min-h-0 shrink-0 lg:block lg:h-full"
       }
     >
-      <button
-        type="button"
-        aria-expanded={pagesOpen}
-        aria-controls="wiki-pages-navigation"
-        onClick={() => setPagesOpen((open) => !open)}
-        className="w-full border-b bg-sidebar px-4 py-2 text-left text-sm font-medium text-sidebar-foreground lg:hidden"
-      >
-        {pagesOpen ? "Hide pages" : "Pages"}
-      </button>
-      <div
-        id="wiki-pages-navigation"
-        className={pagesOpen ? "lg:h-full" : "hidden lg:block lg:h-full"}
-        onClickCapture={(event) => {
-          if (event.target instanceof Element && event.target.closest("a")) {
-            setPagesOpen(false)
-          }
-        }}
-      >
-        {navigation}
-      </div>
+      <WikiRepositorySidebar
+        nodes={nodes}
+        archivedNodes={archivedNodes}
+        activePath={path.join("/")}
+        selectedRepositorySlug={selectedRepositorySlug}
+        canManageWiki={canManageWiki}
+      />
     </div>
   )
 }

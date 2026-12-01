@@ -15,6 +15,17 @@ import { WikiCreateWizardDialog } from "@/components/wiki/wiki-management-contro
 import { WikiImportWizardDialog } from "@/components/wiki/wiki-import-wizard"
 import type { WikiNodeRow } from "@/lib/wiki"
 
+export type WikiDrawerCreateRequest = {
+  folder: WikiNodeRow
+  nodes: WikiNodeRow[]
+  allowGroups: boolean
+  dialog: "page" | "folder" | "ai-create"
+}
+
+export const WikiDrawerCreateContext = React.createContext<
+  ((request: WikiDrawerCreateRequest) => void) | null
+>(null)
+
 export function WikiAddMenu({
   folder,
   nodes,
@@ -29,10 +40,19 @@ export function WikiAddMenu({
   label?: string
 }) {
   const { canEditWiki } = useWikiEditMode()
+  const requestDrawerCreate = React.useContext(WikiDrawerCreateContext)
   const [dialog, setDialog] = React.useState<
     "page" | "folder" | "ai-create" | null
   >(null)
   if (!canEditWiki) return null
+
+  function openDialog(kind: "page" | "folder" | "ai-create") {
+    if (requestDrawerCreate) {
+      requestDrawerCreate({ folder, nodes, allowGroups, dialog: kind })
+      return
+    }
+    setDialog(kind)
+  }
 
   return (
     <>
@@ -57,17 +77,17 @@ export function WikiAddMenu({
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-32">
-          <DropdownMenuItem onSelect={() => setDialog("page")}>
+          <DropdownMenuItem onSelect={() => openDialog("page")}>
             <FileTextIcon className="size-4" />
             Page
           </DropdownMenuItem>
           {allowGroups ? (
-            <DropdownMenuItem onSelect={() => setDialog("folder")}>
+            <DropdownMenuItem onSelect={() => openDialog("folder")}>
               <FolderIcon className="size-4" />
               Group
             </DropdownMenuItem>
           ) : null}
-          <DropdownMenuItem onSelect={() => setDialog("ai-create")}>
+          <DropdownMenuItem onSelect={() => openDialog("ai-create")}>
             <SparklesIcon className="size-4" />
             AI Create
           </DropdownMenuItem>
