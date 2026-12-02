@@ -10,7 +10,7 @@
 
 ## Production freeze and release
 
-- Production is 2.2.0 on `main` until 2.2.1 is deployed. Follow `RELEASING.md` for the version bump, release notes, and publishing the note in the wiki after deploy. Do not change production schema, data, deployments, or environment without Zach's go.
+- Production is 2.2.1 on `main`. Follow `RELEASING.md` for the version bump, release notes, and publishing a new Version page under Canopy Wiki → Hub → Release Notes (`/wiki/1/38/145`, which is the group) after deploy. Do not change production schema, data, deployments, or environment without Zach's go.
 - The daily alerts cron ships in `vercel.json` but stays inert until production scan settings are configured after Zach's go on issue 52; see `docs/wiki-duplicates.md`. Do not add production scan settings in feature work.
 
 ## QA

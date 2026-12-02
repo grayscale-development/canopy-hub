@@ -6,7 +6,7 @@ For every release:
 2. Add a concise, user-facing note in `docs/releases/<version>.md`. Describe the changes users will notice, without internal implementation details. Use numeric `/wiki/...` paths for links to wiki pages.
 3. Include the version and notes in the release PR, run the relevant checks, and have them reviewed before merge and deployment.
 4. For v2.2, follow `docs/wiki-link-rewrite.md`: preview internal links, obtain Zach’s approval, apply and verify. Then run **Settings → AI → Index → Run Milo Index** and verify the successful receipt includes the expected Wiki source count. See `docs/milo-knowledge-access.md` for rollout details.
-5. After deployment, publish the reviewed note in the wiki under Canopy Wiki → Hub → Release Notes. Create the group if needed. Keep older release pages; do not overwrite them.
+5. After deployment, publish the reviewed note in the wiki under Canopy Wiki → Hub → Release Notes (`/wiki/1/38/145`). That URL is the group, not a single page: add a new child page titled `Version <version>`, starting with `Released <Month D, YYYY>.` and the text from `docs/releases/<version>.md`, using the same append-only create-and-revision path as earlier releases. Keep older release pages; do not overwrite them. This step is easy to miss after the app deploy, and the group will not show the new version until the child page exists.
 
 The release owner is responsible for these steps on every release; ordinary feature PRs need not bump the version independently.
 
