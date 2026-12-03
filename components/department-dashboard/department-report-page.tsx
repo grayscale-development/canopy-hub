@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { redirect } from "next/navigation"
 import type { ReactNode } from "react"
 
@@ -28,14 +29,25 @@ import { createSupabaseServerClient } from "@/lib/supabase/server"
 function ReportMessage({
   title,
   message,
+  actionHref,
+  actionLabel,
 }: {
   title: string
   message: string
+  actionHref?: string
+  actionLabel?: string
 }) {
   return (
     <div className="px-1 py-2">
       <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
       <p className="mt-3 max-w-2xl text-sm text-muted-foreground">{message}</p>
+      {actionHref && actionLabel ? (
+        <p className="mt-3">
+          <Link href={actionHref} className="text-sm underline">
+            {actionLabel}
+          </Link>
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -80,7 +92,14 @@ export async function DepartmentReportPage({
   })
 
   let body: ReactNode
-  if (report.status === "ready") {
+  if (report.status === "ready" && report.freshness === "delayed") {
+    body = (
+      <ReportMessage
+        title={config.title}
+        message={report.notice ?? "This report is delayed."}
+      />
+    )
+  } else if (report.status === "ready") {
     body = (
       <DepartmentDashboardView
         config={config}
@@ -97,7 +116,9 @@ export async function DepartmentReportPage({
     body = (
       <ReportMessage
         title={config.title}
-        message="Choose one of branch, organization, or month."
+        message="Choose one of branch, organization, or month. The page does not store those filters together."
+        actionHref={config.href}
+        actionLabel="Show the report without those filters"
       />
     )
   } else if (report.status === "missing") {

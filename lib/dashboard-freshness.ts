@@ -2,6 +2,10 @@ const PHOENIX = "America/Phoenix"
 
 export const SNAPSHOT_SLOW_MS = 3000
 
+// A snapshot timestamp this far ahead of the server clock is not usable.
+// A few minutes of clock skew still counts as fresh.
+export const FUTURE_COMPUTED_AT_MS = 36 * 60 * 60 * 1000
+
 export type SnapshotFreshness = "fresh" | "delayed"
 
 function phoenixParts(date: Date) {
@@ -55,6 +59,12 @@ export function phoenixCalendarDate(date: Date) {
  * business day after D, inclusive. Friday is fresh through Monday.
  */
 export function snapshotFreshness(computedAt: Date, now: Date): SnapshotFreshness {
+  if (Number.isNaN(computedAt.getTime()) || Number.isNaN(now.getTime())) {
+    return "delayed"
+  }
+  if (computedAt.getTime() - now.getTime() > FUTURE_COMPUTED_AT_MS) {
+    return "delayed"
+  }
   const validThrough = nextBusinessDay(phoenixCalendarDate(computedAt))
   return phoenixCalendarDate(now) <= validThrough ? "fresh" : "delayed"
 }
@@ -72,15 +82,6 @@ export function formatUpdatedAt(computedAt: Date) {
   return `Updated ${formatted} America/Phoenix`
 }
 
-export function formatPhoenixDate(computedAt: Date) {
-  return new Intl.DateTimeFormat("en-US", {
-    timeZone: PHOENIX,
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(computedAt)
-}
-
 export function delayedReportNotice(computedAt: Date) {
-  return `This report is delayed. Showing data from ${formatPhoenixDate(computedAt)}.`
+  return `This report is delayed. ${formatUpdatedAt(computedAt)}.`
 }

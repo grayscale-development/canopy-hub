@@ -58,7 +58,7 @@ Precompute **single-dimension** keys only, per department:
 
 Not the cartesian product. Week-of and event-name are not snapshot keys.
 
-Cost. The default call is the cold one (measured 4.2–5.6 s). Later calls reuse the cache (warm measurements 0.85–1.2 s). Branch count is the size of the filter list the default payload already builds, on the order of the branches that appear in the 12-month window, not every branch row in `raw.branches`. Org count is the org filter list. Months are about 13. A few hundred calls at about 1 s warm is minutes, not a page-view. The refresh function sets its own `statement_timeout` to 15 minutes and runs off the user path. If a department’s variant list cannot finish inside that limit, finished variants stay, unfinished ones keep yesterday’s row, and an alert is written. The function does not delete rows to “catch up”.
+Cost. The default call is the cold one (measured 4.2–5.6 s). Later calls reuse the cache (warm measurements 0.85–1.2 s). Branch count is the size of the filter list the default payload already builds, on the order of the branches that appear in the 12-month window, not every branch row in `raw.branches`. Org count is the org filter list. Months are about 13. A few hundred calls at about 1 s warm is minutes, not a page-view. The refresh runs off the user path. The cron command sets `statement_timeout` to 15 minutes around the full pass. If a department’s variant list cannot finish inside that limit, finished variants stay, unfinished ones keep yesterday’s row, and an alert is written. The function does not delete rows to “catch up”.
 
 Why not every combination. Branch × org × month × week × event is tens or hundreds of thousands of calls of the same heavy function. That does not fit a morning job. The equality check for this change is default, one branch, one org, and one month, which this set covers.
 
@@ -95,7 +95,7 @@ There is no `refreshing` status that hides the previous payload. A new payload r
 
 ### Refresh
 
-`app_private.refresh_department_dashboard_snapshots(p_department text, p_sync_run_id uuid default null)` is `security definer`, `search_path = ''`, `statement_timeout = 15min`, `work_mem = 64MB`.
+`app_private.refresh_department_dashboard_snapshots(p_department text, p_sync_run_id uuid default null)` is `security definer`, `search_path = ''`, `work_mem = 64MB`. On PostgreSQL 15 a function `SET statement_timeout` does not arm a timer when the session timeout is 0 (checked on postgres 15.8.1.085). The `pg_cron` command therefore runs `set local statement_timeout = '15min'` and then the refresh in one transaction. The function also stops starting new variants after 14 minutes. The variant already running finishes under that 15 minute statement cap.
 
 `data.refresh_department_dashboard_snapshots(text, uuid)` is a thin `security invoker` wrapper. Execute is revoked from `public`, `anon`, and `authenticated`, and granted to `service_role` only.
 
@@ -106,12 +106,12 @@ The function:
 3. Builds the default payload. On success, upserts it.
 4. Reads branch, org, and month ids from that payload and builds each variant the same way.
 5. A failure on one variant raises nothing outward until the others have been attempted. The failed key is left untouched. The function records one `refresh_failed` alert and returns a jsonb summary (`built`, `failed`, `duration_ms`).
-6. If the whole call’s duration is over 3 s, it also records `refresh_slow`. A refresh that fails to replace a row never deletes that row.
+6. If the whole call’s duration is over 120 s, it also records `refresh_slow`. A normal refresh is already longer than the 3 s page threshold (underwriting is about 6 s before variants), so that threshold does not apply to refresh. A refresh that fails to replace a row never deletes that row.
 
 Who calls it:
 
-- `data-sync`, after a chunk finishes with `status = 'success'` (not the intermediate `running` chunk) for `production_data`, `processing_events`, or `underwriting_events`. The call is `EdgeRuntime.waitUntil` when that exists, otherwise it is awaited. A refresh error is logged and does not change the sync status and does not roll back the upsert that just committed.
-- A `pg_cron` fallback, job name `department_dashboard_snapshot_refresh`, schedule `0 14,15 * * *`, body runs only when the `America/Phoenix` hour is 7 or 8. That is after `data_sync_dispatch_daily_0600_denver` (Denver hour 6, which is 6:00 Phoenix in winter and 5:00 Phoenix in summer). The job calls the definer function once per department. Creating this job is part of the snapshot migration. It writes snapshots only.
+- `data-sync`, after a chunk finishes with `status = 'success'` (not the intermediate `running` chunk) for `production_data`, `processing_events`, or `underwriting_events`. It calls `data.refresh_department_dashboard_snapshot_default`, which writes the unfiltered row and returns. The call is `EdgeRuntime.waitUntil` when that exists, otherwise it is awaited. A refresh error is logged and does not change the sync status and does not roll back the upsert that just committed. The full branch, org, and month pass is not done here: one PostgREST statement cannot outlive the authenticator's 8s timeout, and a cancel would roll the default row back with the variants.
+- A `pg_cron` fallback, two jobs, `department_dashboard_snapshot_refresh_processing` and `department_dashboard_snapshot_refresh_underwriting`, schedule `0 14,15 * * *`. The body runs only when the `America/Phoenix` hour is 7 or 8. That is after `data_sync_dispatch_daily_0600_denver` (Denver hour 6, which is 6:00 Phoenix in winter and 5:00 Phoenix in summer). Each job calls the definer function for one department, after `set local statement_timeout = '15min'`. Creating these jobs is part of the snapshot migration. They write snapshots only.
 
 The first refresh after deploy has nothing to serve until it finishes. The page shows the in-layout empty state until then. The morning dispatch plus the 7:00/8:00 Phoenix fallback is what fills it. A deploy does not run a refresh by itself.
 
@@ -124,10 +124,10 @@ Shell matches Pipeline and the reports index: `SidebarProvider`, `AppSidebar`, b
 | State | What the person sees |
 | --- | --- |
 | Snapshot read succeeds, `computed_at` inside the freshness window | Numbers, filters, and `Updated <date time America/Phoenix>`. |
-| Same, but past the window | Same numbers, plus a calm notice: `This report is delayed. Showing data from <date>.` The date is the Phoenix calendar date of `computed_at`. |
+| Same, but past the window | The shell and title stay. The numbers, filters, and event list are not shown. A calm notice says `This report is delayed. Updated <date time America/Phoenix>.` The timestamp is `computed_at` in Phoenix. |
 | No row | The shell, the report title, and `This report is not ready yet.` No red full-page line. |
 | Read throws, one retry also throws | The shell and `This report could not be loaded.` Reference id only in the server log. |
-| Branch + org, or any pair among branch, org, and month | The shell and `Choose one of branch, organization, or month.` |
+| Branch + org, or any pair among branch, org, and month | The shell and `Choose one of branch, organization, or month. The page does not store those filters together.` A link returns to the report with those filters cleared. |
 | `department-dashboard.events.view` | Event table from `data.get_department_dashboard_events`. Its failure or timeout leaves the summary in place and shows `Events are unavailable right now.` |
 | Week or event filter set | Short note that those filters apply to the event list. Summaries stay on the snapshot. |
 
@@ -137,7 +137,7 @@ One retry means two attempts total. There is no third try and no live RPC fallba
 
 ### Events
 
-`data.get_department_dashboard_events(...)` is `security invoker`, `search_path = ''`, `statement_timeout = 3s`. Granted to `authenticated` and `service_role`. Revoked from `public` and `anon`.
+`data.get_department_dashboard_events(...)` is `security invoker`, `search_path = ''`. Granted to `authenticated` and `service_role`. Revoked from `public` and `anon`. The authenticator `statement_timeout` of 8s is the cap. A function `SET` of 3s does not shorten that timer on PostgreSQL 15, so the function does not set one. A timeout or other error leaves the summary in place.
 
 It returns no rows unless `app_private.user_has_permission_code(auth.uid(), 'department-dashboard.events.view')` or the role is `service_role`. The page still checks the permission before calling, which is the gate that exists today. The function repeats it so a direct RPC cannot skip the page.
 
@@ -159,7 +159,7 @@ Business days are Monday through Friday in `America/Phoenix`. There is no holida
 | Sunday | Monday end of day |
 | Monday | Tuesday end of day |
 
-After that date, the page still shows the numbers and the delayed notice. It does not hide them.
+After that date, the page keeps the shell and shows the delayed notice instead of the numbers. Very stale figures are not left on screen. The notice includes the Phoenix “Updated” timestamp. A timestamp more than 36 hours ahead of the server clock is treated as delayed. A few minutes of clock skew is still fresh. Phoenix does not observe daylight saving time. Denver (the metric window) is one hour ahead of Phoenix in summer; the refresh runs at 7:00 and 8:00 Phoenix, which is the same calendar date in Denver, so the freshness date and the metric date do not split.
 
 Pure functions live in `lib/dashboard-freshness.ts` and are unit tested, including Friday → Monday.
 
@@ -204,14 +204,16 @@ Other daily measures (corporate turn times, file-quality touch counts, specialis
 - Inserts stay in small batches (100).
 - A log insert error is logged and the sync continues. It does not throw, does not mark the run failed, and does not undo the target upsert.
 
-`loadExistingHashes` stops using a hundred-key `.in()` under the 8s role timeout. It calls `raw.load_source_record_hashes(table, keys)`, a thin invoker wrapper around `app_private.load_source_record_hashes`. The definer sets `statement_timeout` to 60s for its own statement, allows only known `raw` target tables, and matches `external_row_key = any(keys)` against the primary key. The client sends chunks of 2,000 keys. Execute is service role only.
+`loadExistingHashes` stops using a hundred-key `.in()` under the 8s role timeout. It calls `raw.load_source_record_hashes(table, keys)`, a thin invoker wrapper around `app_private.load_source_record_hashes`. The authenticator `statement_timeout` of 8s is armed on the outer PostgREST statement. On PostgreSQL 15 that timer cannot be raised from inside the function (`set_config` and a function `SET` clause both leave it in place; checked on postgres 15.8.1.085). The function does not try to raise it. It turns `enable_seqscan` off for its own statement and joins `unnest(keys)` to `external_row_key`, the primary key, so the plan is a nested-loop index scan. The table name must match the allow-list exactly, then `format('%I')` quotes it. Keys are a bound parameter. More than 500 keys is rejected. The client sends chunks of 500, so one continuation (`QLIK_MAX_ROWS_PER_RUN`, default 1,000) is two lookups. Execute is service role only.
+
+The first sync rewrites the measured tables once: 63,928 production rows, 18,715 processing rows, and 44,631 underwriting rows, plus the smaller reference tables. Each rewritten row adds one `row_ingest_log` row and that row has no payload. Unchanged rows are not logged. That is on the order of 1.3e5 narrow log rows, once, against a table that already holds 1.28M payload-bearing rows. Continuations stay at 1,000 source rows. The nightly prune deletes only expired rows (up to 200,000 a night) and does not have to clear this burst the same night.
 
 `continueRun` puts the real error first. The thrown message is `Unable to continue data sync: <error field or a short status>`. `sourceConfig` is not copied into `sync_runs.error_message`. The HTTP error body puts `error` before `sourceConfig`. `error_message` is stored as the error text, truncated to 2,000 characters only after the cause is at the front. Dispatch’s `text.slice(0, 500)` is replaced with the same “error first” extraction.
 
 Retention that can keep up, in the migration (ongoing only, not a backlog wipe):
 
 - `raw.prune_row_ingest_log(p_batch_size int, p_max_batches int)` is a procedure. Each batch deletes at most 2,000 rows older than the `row_ingest_log_90d` interval, ordered by `created_at`, using `idx_row_ingest_log_created`, then `COMMIT`s. A timeout loses one batch, not the night.
-- The existing Denver 02:30 retention cron calls this procedure with a cap (100 batches, 200,000 rows) before `raw.run_retention_cleanup`, so the huge log cannot consume the whole cap inside one timed-out statement.
+- A separate Denver 02:30 cron calls this procedure with a cap (100 batches, 200,000 rows). It is not prefixed onto `data_retention_cleanup_daily_0230_denver`: that job is a `DO` block, and pg_cron runs a multi-statement command in one transaction, which rejects `COMMIT`. The procedure is its own `CALL`.
 - This does not `TRUNCATE`, `VACUUM`, or `REINDEX`.
 
 ### Alerts
@@ -237,13 +239,14 @@ RLS on. Authenticated select only when `public.user_has_permission_code(auth.uid
 
 Dedupe, so a refresh loop cannot flood the table:
 
-- Slow kinds: one row per `(kind, department, source_key, phoenix hour)`.
+- Slow kinds and `refresh_failed`: one row per `(kind, department, source_key, phoenix hour)`.
 - `sync_failed`: one row per `(kind, run_id)`.
 - `sync_missed_cutoff`: one row per `(kind, source_key, phoenix_date)`.
 
 Thresholds:
 
-- Page load, snapshot read, or snapshot refresh over 3,000 ms → slow alert.
+- Page load or snapshot read over 3,000 ms → slow alert.
+- Snapshot refresh over 120,000 ms → `refresh_slow`. Failure is `refresh_failed` at any duration. A normal morning refresh does not alert.
 - `production_data`, `processing_events`, or `underwriting_events` ends `failed` or `partial` → `sync_failed`.
 - Those three sources have no `success` run whose `completed_at` falls on the current Phoenix date by 09:00 `America/Phoenix` → `sync_missed_cutoff`.
 
@@ -268,7 +271,7 @@ Deploy runs `supabase db push --linked --include-all --yes` on every file in `su
 | File | What it does |
 | --- | --- |
 | `supabase/migrations/202612030001_department_dashboard_snapshots.sql` | Snapshot table, view, RLS, grants, refresh function, events function, processing covering index, refresh cron, cutoff function and cron, `hub_alerts`. |
-| `supabase/migrations/202612030002_ingest_hash_and_log_prune.sql` | `load_source_record_hashes`, `prune_row_ingest_log`, hook the existing 02:30 Denver retention job to call the procedure. No delete of current rows. |
+| `supabase/migrations/202612030002_ingest_hash_and_log_prune.sql` | `load_source_record_hashes`, `prune_row_ingest_log`, and a separate 02:30 Denver cron that calls the procedure. The existing retention job is left as it is: a `CALL` cannot be prefixed onto that job’s `DO` block, because pg_cron wraps multiple statements in one transaction and a procedure `COMMIT` would then fail. No delete of current rows when the migration runs. |
 
 Both are additive. Neither truncates, vacuums, reindexes, or updates existing report rows except by creating empty objects and cron jobs.
 
@@ -307,7 +310,7 @@ Do not re-grant anonymous execute, and do not disable RLS, to “fix” a missed
 - Unit: hash ignores `raw_payload` and the three day-count fields; a business-column change still changes the hash; `external_row_key` for production stays the loan number.
 - Unit: freshness, including Thursday → Friday, Friday → Monday, Saturday → Monday, and a date past the window. No holiday list.
 - Unit: snapshot reader tries twice and does not call the live dashboard RPC. Event permission still strips month, week, event, and page.
-- Unit: alert helper treats duration `> 3000` as slow and does not emit at 3000.
+- Unit: alert helper treats a page or snapshot read duration `> 3000` as slow and does not emit at 3000. Snapshot refresh alerts only after 120000 ms.
 - SQL, on a throwaway Postgres or PGlite with the dashboard function loaded: for both departments, default, one branch, one org, and one month, the snapshot `payload` equals `data.get_department_dashboard` for the same arguments and `p_event_limit = 0`. Zero key diff.
 - SQL: authenticated can select the snapshot view; authenticated cannot execute refresh; service role can; events function returns no rows without `department-dashboard.events.view` and returns rows with it.
 - Deno: unchanged-row hash, log rows omit payload for inserted/updated, unchanged rows produce no log row, log insert failure does not throw.
@@ -341,7 +344,7 @@ Saved under `screens/dashboard-snapshot/`:
 - `processing-normal-{1280,390}.png` with Updated at
 - `underwriting-normal-{1280,390}.png`
 - `processing-stale-within-window-{1280,390}.png`
-- `processing-delayed-{1280,390}.png`
+- `processing-delayed-{1280,390}.png` shows the shell and the delayed notice, not the metric tables
 - `processing-no-snapshot-{1280,390}.png`
 - `processing-read-failed-{1280,390}.png` after the single retry
 

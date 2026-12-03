@@ -67,12 +67,20 @@ begin
     return;
   end if;
 
-  perform set_config('statement_timeout', '60s', true);
+  -- authenticator statement_timeout is 8s and is armed on the outer PostgREST
+  -- statement. On PostgreSQL 15, set_config('statement_timeout') and a function
+  -- SET clause do not extend that timer. Reject a large array and force an
+  -- index nested loop so one call stays inside the outer limit.
+  if cardinality(p_keys) > 500 then
+    raise exception 'Hash lookup accepts at most 500 keys' using errcode = '22023';
+  end if;
+
+  perform set_config('enable_seqscan', 'off', true);
 
   return query execute format(
     'select t.external_row_key, t.source_record_hash
-     from raw.%I t
-     where t.external_row_key = any($1)',
+     from unnest($1::text[]) as k(external_row_key)
+     join raw.%I t on t.external_row_key = k.external_row_key',
     v_table
   ) using p_keys;
 end;
@@ -102,7 +110,7 @@ grant execute on function raw.load_source_record_hashes(text, text[])
   to service_role;
 
 comment on function raw.load_source_record_hashes(text, text[]) is
-  'Service-role lookup of source_record_hash by primary key. Sets a 60s statement_timeout for this statement only.';
+  'Service-role lookup of source_record_hash by primary key. At most 500 keys. Uses an index nested loop. Does not raise statement_timeout.';
 
 -- One batch and no commit, so tests and a SQL caller can prune without
 -- transaction control. The procedure below commits between batches.

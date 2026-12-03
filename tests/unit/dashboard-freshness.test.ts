@@ -34,12 +34,31 @@ describe("department dashboard freshness", () => {
     expect(snapshotFreshness(thursday, saturday)).toBe("delayed")
   })
 
+  it("keeps a Saturday snapshot fresh through Monday", () => {
+    const saturday = new Date("2026-12-05T18:00:00.000Z")
+    const monday = new Date("2026-12-07T18:00:00.000Z")
+    const tuesday = new Date("2026-12-08T18:00:00.000Z")
+    expect(snapshotFreshness(saturday, monday)).toBe("fresh")
+    expect(snapshotFreshness(saturday, tuesday)).toBe("delayed")
+  })
+
+  it("treats a far-future computed time as delayed and a few minutes of skew as fresh", () => {
+    const now = new Date("2026-12-03T18:00:00.000Z")
+    expect(
+      snapshotFreshness(new Date("2026-12-03T18:10:00.000Z"), now)
+    ).toBe("fresh")
+    expect(
+      snapshotFreshness(new Date("2026-12-10T18:00:00.000Z"), now)
+    ).toBe("delayed")
+    expect(snapshotFreshness(new Date("not a date"), now)).toBe("delayed")
+  })
+
   it("formats the Phoenix timestamp and the delayed notice", () => {
     const computedAt = new Date("2026-12-04T15:30:00.000Z")
     expect(formatUpdatedAt(computedAt)).toContain("America/Phoenix")
     expect(formatUpdatedAt(computedAt)).toContain("Dec 4, 2026")
     expect(delayedReportNotice(computedAt)).toBe(
-      "This report is delayed. Showing data from Dec 4, 2026."
+      "This report is delayed. Updated Dec 4, 2026, 8:30 AM America/Phoenix."
     )
   })
 

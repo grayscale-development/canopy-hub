@@ -76,7 +76,7 @@ begin
     raise exception 'Unsupported hub alert kind: %', p_kind using errcode = '22023';
   end if;
 
-  if v_kind in ('page_slow', 'snapshot_read_slow', 'refresh_slow') then
+  if v_kind in ('page_slow', 'snapshot_read_slow', 'refresh_slow', 'refresh_failed') then
     v_hour_start := pg_catalog.date_trunc('hour', pg_catalog.timezone('America/Phoenix', v_now))
       at time zone 'America/Phoenix';
     if exists (
@@ -266,7 +266,6 @@ create or replace function app_private.refresh_department_dashboard_snapshots(
 language plpgsql
 security definer
 set search_path = ''
-set statement_timeout = '15min'
 set work_mem = '64MB'
 as $function$
 declare
@@ -394,7 +393,10 @@ begin
     end;
   end if;
 
-  if v_duration_ms > 3000 then
+  -- Page loads and snapshot reads use 3s. A normal refresh is already
+  -- longer than that (about 6s for underwriting, longer with variants),
+  -- so refresh_slow starts at 2 minutes.
+  if v_duration_ms > 120000 then
     begin
       perform app_private.insert_hub_alert(
         'refresh_slow',
@@ -441,11 +443,82 @@ revoke all on function data.refresh_department_dashboard_snapshots(text, uuid)
 grant execute on function data.refresh_department_dashboard_snapshots(text, uuid)
   to service_role;
 
+-- One default snapshot. PostgREST's authenticator statement_timeout is 8s and
+-- cannot be raised from inside a function on PostgreSQL 15, so the sync path
+-- must not build every branch, org, and month in one call. That full pass is
+-- the pg_cron job, which sets a 15 minute timeout around this function.
+create or replace function app_private.refresh_department_dashboard_snapshot_default(
+  p_department text,
+  p_sync_run_id uuid default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+set work_mem = '64MB'
+as $function$
+declare
+  v_department text := lower(btrim(coalesce(p_department, '')));
+  v_ref date := (pg_catalog.timezone('America/Denver', pg_catalog.now()))::date;
+  v_started timestamptz := pg_catalog.clock_timestamp();
+  v_default jsonb;
+  v_run_ids uuid[];
+  v_duration_ms integer;
+begin
+  if v_department not in ('processing', 'underwriting') then
+    raise exception 'Unsupported department: %', p_department using errcode = '22023';
+  end if;
+
+  if p_sync_run_id is null then
+    v_run_ids := '{}'::uuid[];
+  else
+    v_run_ids := array[p_sync_run_id];
+  end if;
+
+  v_default := data.get_department_dashboard(
+    v_department, null, null, null, null, null, 0, 0, v_ref
+  );
+  perform app_private.upsert_department_dashboard_snapshot(
+    v_department, '', '', null, v_default, v_run_ids
+  );
+
+  v_duration_ms := floor(extract(epoch from (pg_catalog.clock_timestamp() - v_started)) * 1000)::integer;
+  return jsonb_build_object(
+    'department', v_department,
+    'built', 1,
+    'failed', 0,
+    'duration_ms', v_duration_ms
+  );
+end;
+$function$;
+
+revoke all on function app_private.refresh_department_dashboard_snapshot_default(text, uuid)
+  from public, anon, authenticated;
+grant execute on function app_private.refresh_department_dashboard_snapshot_default(text, uuid)
+  to service_role;
+
+create or replace function data.refresh_department_dashboard_snapshot_default(
+  p_department text,
+  p_sync_run_id uuid default null
+) returns jsonb
+language sql
+security invoker
+set search_path = ''
+as $$
+  select app_private.refresh_department_dashboard_snapshot_default(p_department, p_sync_run_id);
+$$;
+
+revoke all on function data.refresh_department_dashboard_snapshot_default(text, uuid)
+  from public, anon, authenticated;
+grant execute on function data.refresh_department_dashboard_snapshot_default(text, uuid)
+  to service_role;
+
 comment on function data.refresh_department_dashboard_snapshots(text, uuid) is
   'Service-role refresh of one department snapshot set. Calls data.get_department_dashboard. Does not delete last-good rows.';
 
--- Event page. Permission matches the page gate. statement_timeout is local so
--- a slow event query cannot sit on the summary read. raw_payload is not read.
+-- Event page. Permission matches the page gate. raw_payload is not read.
+-- A function SET statement_timeout does not shorten the authenticator's 8s
+-- timer on PostgreSQL 15, so this function does not pretend to. The role
+-- timeout is the cap. The page keeps the summary when this call fails.
 create or replace function data.get_department_dashboard_events(
   p_department text,
   p_branch_id text default null,
@@ -461,7 +534,6 @@ language plpgsql
 stable
 security invoker
 set search_path = ''
-set statement_timeout = '3s'
 as $function$
 declare
   v_department text := lower(btrim(coalesce(p_department, '')));
@@ -699,7 +771,7 @@ grant execute on function data.get_department_dashboard_events(text, text, date,
   to authenticated, service_role;
 
 comment on function data.get_department_dashboard_events(text, text, date, date, text, text, integer, integer, date) is
-  'Paged department event list. Requires department-dashboard.events.view. Does not read raw_payload. Times out in 3 seconds so it cannot blank the summary.';
+  'Paged department event list. Requires department-dashboard.events.view. Does not read raw_payload. The authenticator statement_timeout (8s) is the cap.';
 
 -- Same shape as idx_raw_underwriting_events_event_date_cover. Plain CREATE
 -- INDEX, not CONCURRENTLY, because supabase db push runs this file in a
@@ -820,10 +892,14 @@ begin
     perform cron.unschedule(existing_job_id);
   end if;
 
+  -- set local is its own statement. pg_cron runs the command in one
+  -- transaction, so the timeout applies to the refresh select. A function
+  -- SET statement_timeout does not arm a timer on PostgreSQL 15.
   perform cron.schedule(
     'department_dashboard_snapshot_refresh_processing',
     '0 14,15 * * *',
     $job$
+      set local statement_timeout = '15min';
       select case
         when extract(hour from (now() at time zone 'America/Phoenix')) in (7, 8)
           then app_private.refresh_department_dashboard_snapshots('processing', null)
@@ -836,6 +912,7 @@ begin
     'department_dashboard_snapshot_refresh_underwriting',
     '0 14,15 * * *',
     $job$
+      set local statement_timeout = '15min';
       select case
         when extract(hour from (now() at time zone 'America/Phoenix')) in (7, 8)
           then app_private.refresh_department_dashboard_snapshots('underwriting', null)

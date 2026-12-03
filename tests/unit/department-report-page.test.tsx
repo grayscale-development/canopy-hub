@@ -149,8 +149,11 @@ describe("DepartmentReportPage event access", () => {
     )
 
     expect(
-      screen.getByText("Choose one of branch, organization, or month.")
+      screen.getByText(/Choose one of branch, organization, or month/)
     ).toBeVisible()
+    expect(
+      screen.getByRole("link", { name: "Show the report without those filters" })
+    ).toHaveAttribute("href", "/reports/processing")
     expect(screen.getByTestId("app-sidebar")).toBeVisible()
     expect(screen.queryByTestId("dashboard-view")).not.toBeInTheDocument()
     expect(screen.queryByText(/Data load failed/)).not.toBeInTheDocument()
@@ -180,11 +183,12 @@ describe("DepartmentReportPage event access", () => {
     expect(screen.queryByText(/Reference:/)).not.toBeInTheDocument()
   })
 
-  it("shows the delayed notice inside the dashboard", async () => {
+  it("hides stale numbers when the report is delayed and keeps the shell", async () => {
     mocks.loadDepartmentReport.mockResolvedValue({
       ...ready,
       freshness: "delayed",
-      notice: "This report is delayed. Showing data from Dec 4, 2026.",
+      notice:
+        "This report is delayed. Updated Dec 4, 2026, 8:30 AM America/Phoenix.",
     })
 
     render(
@@ -194,8 +198,13 @@ describe("DepartmentReportPage event access", () => {
       })
     )
 
-    expect(screen.getByTestId("dashboard-view")).toHaveTextContent(
-      "This report is delayed. Showing data from Dec 4, 2026."
-    )
+    expect(
+      screen.getByText(
+        "This report is delayed. Updated Dec 4, 2026, 8:30 AM America/Phoenix."
+      )
+    ).toBeVisible()
+    expect(screen.getByTestId("app-sidebar")).toBeVisible()
+    expect(screen.queryByTestId("dashboard-view")).not.toBeInTheDocument()
+    expect(screen.queryByRole("table")).not.toBeInTheDocument()
   })
 })

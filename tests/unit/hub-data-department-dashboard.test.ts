@@ -245,7 +245,7 @@ describe("loadDepartmentReport", () => {
     expect(mocks.createClient).not.toHaveBeenCalled()
   })
 
-  it("marks a snapshot past the next business day as delayed and still returns numbers", async () => {
+  it("marks a snapshot past the next business day as delayed and skips the event query", async () => {
     queueClients(
       snapshotClient({
         snapshot: {
@@ -258,7 +258,7 @@ describe("loadDepartmentReport", () => {
     const report = await loadDepartmentReport({
       department: "processing",
       query,
-      includeEvents: false,
+      includeEvents: true,
       now: new Date("2026-12-08T15:00:00.000Z"),
     })
 
@@ -266,9 +266,10 @@ describe("loadDepartmentReport", () => {
     if (report.status !== "ready") return
     expect(report.freshness).toBe("delayed")
     expect(report.notice).toBe(
-      "This report is delayed. Showing data from Dec 4, 2026."
+      "This report is delayed. Updated Dec 4, 2026, 11:00 AM America/Phoenix."
     )
-    expect(report.dashboard.windowEnd).toBe("2026-10-31")
+    expect(report.dashboard.events.rows).toEqual([])
+    expect(mocks.createClient).toHaveBeenCalledTimes(1)
   })
 
   it("keeps the summary when the event query fails", async () => {

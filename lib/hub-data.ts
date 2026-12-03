@@ -2703,12 +2703,16 @@ export async function loadDepartmentReport({
   const freshness = snapshotFreshness(computedAt, now)
   let eventsUnavailable = false
 
-  if (!includeEvents) {
-    dashboard.filters = {
-      ...dashboard.filters,
-      months: [],
-      weeks: [],
-      events: [],
+  // A delayed report does not show numbers or the event list. Skip the event
+  // query so a stale page does not wait on that read.
+  if (freshness === "delayed" || !includeEvents) {
+    if (!includeEvents) {
+      dashboard.filters = {
+        ...dashboard.filters,
+        months: [],
+        weeks: [],
+        events: [],
+      }
     }
     dashboard.events = { total: 0, limit: 0, offset: 0, rows: [] }
   } else {

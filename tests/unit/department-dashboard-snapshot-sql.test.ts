@@ -312,6 +312,31 @@ describe("department dashboard snapshots", () => {
       `select kind from public.hub_alerts where kind = 'refresh_failed'`
     )
     expect(alerts.rows.length).toBeGreaterThan(0)
+
+    const source = await db.query<{ prosrc: string }>(
+      `select prosrc from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+       where n.nspname = 'app_private'
+         and p.proname = 'refresh_department_dashboard_snapshots'`
+    )
+    expect(source.rows[0]?.prosrc).toContain("v_duration_ms > 120000")
+    expect(source.rows[0]?.prosrc).not.toContain("v_duration_ms > 3000")
+
+    await db.query(
+      `select app_private.insert_hub_alert(
+         'refresh_failed',
+         'again',
+         null,
+         'processing',
+         null,
+         null,
+         '{}'::jsonb
+       )`
+    )
+    const failed = await db.query<{ n: number }>(
+      `select count(*)::int as n from public.hub_alerts where kind = 'refresh_failed'`
+    )
+    expect(failed.rows[0]?.n).toBe(alerts.rows.length)
   })
 
   it("lets a signed-in user read snapshots and blocks refresh and anon", async () => {
@@ -357,6 +382,22 @@ describe("department dashboard snapshots", () => {
       authenticated: false,
       service_role: true,
     })
+
+    const defaultPrivileges = await db.query<{
+      authenticated: boolean
+      service_role: boolean
+    }>(
+      `select
+         has_function_privilege('authenticated', 'data.refresh_department_dashboard_snapshot_default(text, uuid)', 'execute') as authenticated,
+         has_function_privilege('service_role', 'data.refresh_department_dashboard_snapshot_default(text, uuid)', 'execute') as service_role`
+    )
+    expect(defaultPrivileges.rows[0]).toEqual({
+      authenticated: false,
+      service_role: true,
+    })
+    expect(readMigration("202612030001_department_dashboard_snapshots.sql")).toContain(
+      "set local statement_timeout = '15min'"
+    )
 
     const inner = await db.query<{
       authenticated: boolean
@@ -455,6 +496,27 @@ describe("department dashboard snapshots", () => {
         `select * from raw.load_source_record_hashes('not_a_table', array['x'])`
       )
     ).rejects.toThrow(/Unsupported target table/)
+
+    const hashFn = await db.query<{ prosrc: string }>(`
+      select p.prosrc
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'app_private'
+        and p.proname = 'load_source_record_hashes'
+    `)
+    const hashSrc = hashFn.rows[0]?.prosrc ?? ""
+    expect(hashSrc).toContain("enable_seqscan")
+    expect(hashSrc).toContain("unnest")
+    expect(hashSrc).not.toMatch(/perform set_config\('statement_timeout'/)
+
+    await expect(
+      db.query(
+        `select * from raw.load_source_record_hashes(
+           'production_data',
+           (select array_agg(g::text) from generate_series(1, 501) g)
+         )`
+      )
+    ).rejects.toThrow(/at most 500 keys/)
 
     const hour = await db.query<{ hour: number }>(
       `select extract(hour from (now() at time zone 'America/Phoenix'))::int as hour`

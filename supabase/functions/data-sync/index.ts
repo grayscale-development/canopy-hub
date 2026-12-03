@@ -18,6 +18,7 @@ import type {
   TargetTableName,
   TransformedRowResult,
 } from "../_shared/types.ts";
+import { isRefreshSlow } from "../_shared/dashboard-alerts.ts";
 import {
   clipErrorMessage,
   errorFromSyncResponse,
@@ -69,7 +70,9 @@ const CORS_HEADERS: Record<string, string> = {
 };
 const ROW_INGEST_LOG_CHUNK_SIZE = 100;
 const TARGET_UPSERT_CHUNK_SIZE = 100;
-const HASH_LOOKUP_CHUNK_SIZE = 2000;
+// Matches the 500-key cap in app_private.load_source_record_hashes. One
+// continuation (QLIK_MAX_ROWS_PER_RUN, default 1000) is two lookups.
+const HASH_LOOKUP_CHUNK_SIZE = 500;
 const DASHBOARD_SNAPSHOT_SOURCES = new Set([
   "production_data",
   "processing_events",
@@ -78,6 +81,12 @@ const DASHBOARD_SNAPSHOT_SOURCES = new Set([
 
 function hubAlert(kind: string, fields: Record<string, unknown>): void {
   log("error", "[hub-alert]", { kind, ...fields });
+}
+
+function refreshDurationMs(data: unknown, fallbackMs: number): number {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return fallbackMs;
+  const reported = (data as { duration_ms?: unknown }).duration_ms;
+  return typeof reported === "number" && Number.isFinite(reported) ? reported : fallbackMs;
 }
 
 function getErrorMessage(err: unknown): string {
@@ -534,8 +543,11 @@ async function refreshDepartmentSnapshots(sourceKey: string, runId: string): Pro
   for (const department of dashboardDepartmentsForSource(sourceKey)) {
     const started = Date.now();
     try {
-      const { error } = await getServiceClient().schema("data").rpc(
-        "refresh_department_dashboard_snapshots",
+      // Default row only. The full branch/org/month pass is longer than the
+      // 8s PostgREST timeout and would roll back the default with it. pg_cron
+      // builds the rest under a 15 minute statement timeout.
+      const { data, error } = await getServiceClient().schema("data").rpc(
+        "refresh_department_dashboard_snapshot_default",
         { p_department: department, p_sync_run_id: runId },
       );
       const durationMs = Date.now() - started;
@@ -550,12 +562,15 @@ async function refreshDepartmentSnapshots(sourceKey: string, runId: string): Pro
         });
         continue;
       }
-      if (durationMs > 3000) {
+      const reportedMs = refreshDurationMs(data, durationMs);
+      // The SQL function writes the hub_alerts row. This log is the
+      // Vercel line. A normal refresh is left quiet.
+      if (isRefreshSlow(reportedMs)) {
         hubAlert("refresh_slow", {
           source: sourceKey,
           department,
-          duration_ms: durationMs,
-          message: `Snapshot refresh took ${durationMs} ms.`,
+          duration_ms: reportedMs,
+          message: `Snapshot refresh took ${reportedMs} ms.`,
         });
       }
     } catch (err) {

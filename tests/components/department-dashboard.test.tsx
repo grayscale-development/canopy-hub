@@ -235,7 +235,7 @@ describe("department dashboard view", () => {
     ).toBeVisible()
   })
 
-  it("shows a delayed notice and keeps the page when events fail", () => {
+  it("keeps the summary when the event list fails", () => {
     render(
       <DepartmentDashboardView
         config={DEPARTMENT_DASHBOARDS.processing}
@@ -243,16 +243,32 @@ describe("department dashboard view", () => {
         query={query}
         canViewEvents
         {...snapshotProps}
-        notice="This report is delayed. Showing data from Dec 1, 2026."
         eventsUnavailable
       />
     )
 
-    expect(
-      screen.getByText("This report is delayed. Showing data from Dec 1, 2026.")
-    ).toBeVisible()
     expect(screen.getByText("Events are unavailable right now.")).toBeVisible()
     expect(screen.getByText("Ada Processor")).toBeVisible()
     expect(screen.queryByText("Data load failed")).not.toBeInTheDocument()
+  })
+
+  it("says week and event filters do not change the summary", () => {
+    render(
+      <DepartmentDashboardView
+        config={DEPARTMENT_DASHBOARDS.processing}
+        dashboard={dashboard("processing")}
+        query={{ ...query, eventWeek: "2026-09-28", eventName: "Funded" }}
+        canViewEvents
+        {...snapshotProps}
+        filterNote="Week and event filters apply to the event list. Summary tables use the daily snapshot."
+      />
+    )
+
+    expect(
+      screen.getByText(
+        "Week and event filters apply to the event list. Summary tables use the daily snapshot."
+      )
+    ).toBeVisible()
+    expect(screen.getAllByText("Ada Processor").length).toBeGreaterThan(0)
   })
 })
