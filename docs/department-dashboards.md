@@ -1,6 +1,9 @@
 # Processing and Underwriting department dashboards
 
-These pages read `data.get_department_dashboard`. They do not read Jimmy's
+The pages read a daily snapshot of `data.get_department_dashboard`. The metric
+definitions stay in that function. See `docs/dashboard-snapshot/SPEC.md`.
+
+These pages do not read Jimmy's
 employee or organization straight tables. Those tables have no ids and start
 with a Company Avg row. The Hub ingests only the two Last 12 Months event
 objects and calculates the employee table, the organization table, Company Avg,

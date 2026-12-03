@@ -513,6 +513,51 @@ function asEventRow(value: unknown): DepartmentEventRow | null {
   }
 }
 
+export function departmentSnapshotKey(query: DepartmentDashboardQuery):
+  | { supported: false }
+  | {
+      supported: true
+      branchId: string
+      orgId: string
+      eventMonth: string | null
+    } {
+  const selected = [query.branchId, query.orgId, query.eventMonth].filter(
+    (value): value is string => Boolean(value)
+  )
+  if (selected.length > 1) {
+    return { supported: false }
+  }
+  return {
+    supported: true,
+    branchId: query.branchId ?? "",
+    orgId: query.orgId ?? "",
+    eventMonth: query.eventMonth,
+  }
+}
+
+export function parseDepartmentEventPage(value: unknown): {
+  total: number
+  limit: number
+  offset: number
+  rows: DepartmentEventRow[]
+} {
+  const events = asRecord(value)
+  if (!events) {
+    throw new Error("Department event payload is incomplete.")
+  }
+  return {
+    total: asNumber(events.total) ?? 0,
+    limit: asNumber(events.limit) ?? DEPARTMENT_EVENT_PAGE_SIZE,
+    offset: asNumber(events.offset) ?? 0,
+    rows: Array.isArray(events.rows)
+      ? events.rows.flatMap((row) => {
+          const parsed = asEventRow(row)
+          return parsed ? [parsed] : []
+        })
+      : [],
+  }
+}
+
 export function parseDepartmentDashboardPayload(
   department: DepartmentId,
   value: unknown

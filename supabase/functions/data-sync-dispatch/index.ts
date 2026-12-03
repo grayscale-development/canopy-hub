@@ -2,6 +2,7 @@ import { getServiceClient } from "../_shared/db.ts";
 import { getEnv } from "../_shared/env.ts";
 import { log } from "../_shared/logger.ts";
 import type { DispatchFailure } from "../_shared/types.ts";
+import { errorFromSyncResponse } from "../_shared/ingest-log.ts";
 import { jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
 
@@ -113,7 +114,7 @@ Deno.serve(async (req) => {
           sourceConfigId: source.id,
           sourceKey: source.source_key,
           status: res.status,
-          error: text.slice(0, 500),
+          error: errorFromSyncResponse(text, res.status),
         });
         return;
       }

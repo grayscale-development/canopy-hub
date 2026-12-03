@@ -115,6 +115,13 @@ function dashboard(
   }
 }
 
+const snapshotProps = {
+  updatedLabel: "Updated Dec 3, 2026, 9:00 AM America/Phoenix",
+  notice: null,
+  filterNote: null,
+  eventsUnavailable: false,
+}
+
 describe("department dashboard view", () => {
   it("pins Company Avg and formats rush as a percent", () => {
     render(
@@ -123,6 +130,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("processing")}
         query={query}
         canViewEvents
+        {...snapshotProps}
       />
     )
 
@@ -166,6 +174,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("underwriting")}
         query={query}
         canViewEvents
+        {...snapshotProps}
       />
     )
 
@@ -204,6 +213,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("processing")}
         query={query}
         canViewEvents={false}
+        {...snapshotProps}
       />
     )
 
@@ -220,5 +230,45 @@ describe("department dashboard view", () => {
     ).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Branch" })).toBeVisible()
     expect(screen.getByRole("combobox", { name: "Org" })).toBeVisible()
+    expect(
+      screen.getByText("Updated Dec 3, 2026, 9:00 AM America/Phoenix")
+    ).toBeVisible()
+  })
+
+  it("keeps the summary when the event list fails", () => {
+    render(
+      <DepartmentDashboardView
+        config={DEPARTMENT_DASHBOARDS.processing}
+        dashboard={dashboard("processing")}
+        query={query}
+        canViewEvents
+        {...snapshotProps}
+        eventsUnavailable
+      />
+    )
+
+    expect(screen.getByText("Events are unavailable right now.")).toBeVisible()
+    expect(screen.getByText("Ada Processor")).toBeVisible()
+    expect(screen.queryByText("Data load failed")).not.toBeInTheDocument()
+  })
+
+  it("says week and event filters do not change the summary", () => {
+    render(
+      <DepartmentDashboardView
+        config={DEPARTMENT_DASHBOARDS.processing}
+        dashboard={dashboard("processing")}
+        query={{ ...query, eventWeek: "2026-09-28", eventName: "Funded" }}
+        canViewEvents
+        {...snapshotProps}
+        filterNote="Week and event filters apply to the event list. Summary tables use the daily snapshot."
+      />
+    )
+
+    expect(
+      screen.getByText(
+        "Week and event filters apply to the event list. Summary tables use the daily snapshot."
+      )
+    ).toBeVisible()
+    expect(screen.getAllByText("Ada Processor").length).toBeGreaterThan(0)
   })
 })

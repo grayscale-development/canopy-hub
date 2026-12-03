@@ -13,11 +13,19 @@ export function DepartmentDashboardView({
   dashboard,
   query,
   canViewEvents,
+  updatedLabel,
+  notice,
+  filterNote,
+  eventsUnavailable,
 }: {
   config: DepartmentDashboardConfig
   dashboard: DepartmentDashboard
   query: DepartmentDashboardQuery
   canViewEvents: boolean
+  updatedLabel: string
+  notice: string | null
+  filterNote: string | null
+  eventsUnavailable: boolean
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
@@ -30,7 +38,14 @@ export function DepartmentDashboardView({
           {formatDepartmentWindowDate(dashboard.windowEnd)}. Company Avg is the
           unweighted average of the rows in that table.
         </p>
+        <p className="mt-1 text-sm text-muted-foreground">{updatedLabel}</p>
       </div>
+
+      {notice ? (
+        <div className="rounded-xl border border-amber-300/60 bg-amber-50/70 p-4 text-sm text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-100">
+          {notice}
+        </div>
+      ) : null}
 
       <div className="rounded-xl border bg-card p-4 text-card-foreground">
         <DepartmentFilters
@@ -43,6 +58,9 @@ export function DepartmentDashboardView({
           orgLabel="Org"
           showEventFilters={canViewEvents}
         />
+        {filterNote ? (
+          <p className="mt-3 text-sm text-muted-foreground">{filterNote}</p>
+        ) : null}
       </div>
 
       {config.unavailableNote ? (
@@ -68,12 +86,18 @@ export function DepartmentDashboardView({
       </div>
 
       {canViewEvents ? (
-        <DepartmentEventTable
-          columns={config.eventColumns}
-          rows={dashboard.events.rows}
-          total={dashboard.events.total}
-          page={query.page}
-        />
+        eventsUnavailable ? (
+          <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
+            Events are unavailable right now.
+          </div>
+        ) : (
+          <DepartmentEventTable
+            columns={config.eventColumns}
+            rows={dashboard.events.rows}
+            total={dashboard.events.total}
+            page={query.page}
+          />
+        )
       ) : null}
     </div>
   )

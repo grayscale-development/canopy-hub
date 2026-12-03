@@ -22,6 +22,30 @@ function withMeta(
   };
 }
 
+// source_record_hash ignores the Qlik envelope and the three production
+// day-count measures. Those change every morning without a business change,
+// and hashing them rewrote almost every row. external_row_key is unchanged:
+// callers that pass stableHash(row) still hash the full row, including
+// raw_payload, so existing keys stay put.
+const HASH_EXCLUDED_COLUMNS = new Set([
+  "raw_payload",
+  "business_days_in_current_status",
+  "business_days_since_pre_processing",
+  "business_days_to_closing",
+  "source_record_hash",
+  "last_synced_at",
+]);
+
+export function businessColumnsForHash(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const hashed: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (!HASH_EXCLUDED_COLUMNS.has(key)) hashed[key] = value;
+  }
+  return hashed;
+}
+
 function finalise(
   row: Record<string, unknown>,
   externalKey: string | null,
@@ -29,7 +53,7 @@ function finalise(
   skipReason?: string,
 ): TransformedRowResult {
   const normalized = { ...row };
-  const sourceRecordHash = stableHash(normalized);
+  const sourceRecordHash = stableHash(businessColumnsForHash(normalized));
   return {
     external_row_key: externalKey ?? (useFallbackKey ? stableHash(normalized) : null),
     source_record_hash: sourceRecordHash,
