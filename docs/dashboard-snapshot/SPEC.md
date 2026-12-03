@@ -362,4 +362,4 @@ If the shared local Supabase must receive the new migrations for the UI, apply t
 - A Vercel log-alert rule or a new `vercel.json` cron.
 - Enabling or disabling Qlik feeds, or the historical event-table truncate in `docs/department-dashboards.md`.
 - Forking metric SQL into a second implementation.
-- Version bump. `docs/releases/draft-dashboard-snapshot.md` is a draft note for the release owner. It is not published to the wiki. `RELEASING.md` says an ordinary fix does not bump `package.json` by itself.
+- Version bump. Released as 2.2.3 with `docs/releases/2.2.3.md`.
