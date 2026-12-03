@@ -17,6 +17,39 @@ function assertEquals(actual: unknown, expected: unknown) {
   }
 }
 
+Deno.test("production hash ignores raw payload and day counts", () => {
+  const first = mapProductionDataRow({
+    "Loan Number": "LN-100",
+    Borrower: "Ada Lovelace",
+    "Loan Amount": "500000",
+    "Business Days in Current Status": "3",
+    "Business Days Since Pre-Processing": "4",
+    "Business Days to Closing": "5",
+    "Reload Token": "morning-a",
+  });
+  const second = mapProductionDataRow({
+    "Loan Number": "LN-100",
+    Borrower: "Ada Lovelace",
+    "Loan Amount": "500000",
+    "Business Days in Current Status": "9",
+    "Business Days Since Pre-Processing": "10",
+    "Business Days to Closing": "11",
+    "Reload Token": "morning-b",
+  });
+  const changed = mapProductionDataRow({
+    "Loan Number": "LN-100",
+    Borrower: "Ada Lovelace",
+    "Loan Amount": "500001",
+  });
+
+  assertEquals(first.external_row_key, "LN-100");
+  assertEquals(second.external_row_key, "LN-100");
+  assertEquals(first.source_record_hash, second.source_record_hash);
+  assertEquals(first.source_record_hash === changed.source_record_hash, false);
+  assertEquals(first.row.business_days_in_current_status, 3);
+  assertEquals(second.row.business_days_in_current_status, 9);
+});
+
 Deno.test("maps production rows into normalized raw table columns", () => {
   const result = mapProductionDataRow({
     "Loan Number": "LN-100",
@@ -372,11 +405,7 @@ Deno.test(
 
     assertEquals(first[0]?.external_row_key, second[0]?.external_row_key);
     assertEquals(/^[0-9a-f]{64}$/.test(first[0]?.external_row_key ?? ""), true);
-    if (first[0]?.source_record_hash === second[0]?.source_record_hash) {
-      throw new Error(
-        "source_record_hash should still change when the raw payload changes",
-      );
-    }
+    assertEquals(first[0]?.source_record_hash, second[0]?.source_record_hash);
   },
 );
 

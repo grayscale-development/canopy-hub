@@ -2,6 +2,10 @@ import Link from "next/link"
 import { redirect } from "next/navigation"
 
 import { AdvancedSyncCard } from "@/app/settings/[section]/advanced-sync-card"
+import {
+  HubAlertsCard,
+  type HubAlertRow,
+} from "@/app/settings/[section]/hub-alerts-card"
 import { MiloFlagsCard } from "@/app/settings/[section]/milo-flags-card"
 import { FeedbackInboxCard } from "@/app/settings/[section]/feedback-inbox-card"
 import { PermissionsTable } from "@/app/settings/[section]/permissions-table"
@@ -181,6 +185,8 @@ export default async function SettingsSubPage({
   }
   let lastSuccess: string | null = null
   let lastSuccessError = false
+  let hubAlerts: HubAlertRow[] = []
+  let hubAlertsError = false
   if (canOpen && page.key === "alerts") {
     try {
       const { data, error } = await createSupabaseAdminClient()
@@ -192,6 +198,21 @@ export default async function SettingsSubPage({
       else lastSuccess = data?.last_success_at ?? null
     } catch {
       lastSuccessError = true
+    }
+  }
+  if (canOpen && page.key === "data-sync") {
+    try {
+      const { data, error } = await createSupabaseAdminClient()
+        .from("hub_alerts")
+        .select(
+          "id, created_at, kind, source_key, department, duration_ms, message"
+        )
+        .order("created_at", { ascending: false })
+        .limit(50)
+      if (error) hubAlertsError = true
+      else hubAlerts = (data ?? []) as HubAlertRow[]
+    } catch {
+      hubAlertsError = true
     }
   }
   return (
@@ -284,7 +305,10 @@ export default async function SettingsSubPage({
               />
             )
           ) : page.key === "data-sync" ? (
-            <AdvancedSyncCard canRunDataSyncs={canRunDataSyncs} />
+            <>
+              <AdvancedSyncCard canRunDataSyncs={canRunDataSyncs} />
+              <HubAlertsCard alerts={hubAlerts} loadError={hubAlertsError} />
+            </>
           ) : page.key === "alerts" ? (
             <WikiAlertsCard
               lastSuccess={lastSuccess}

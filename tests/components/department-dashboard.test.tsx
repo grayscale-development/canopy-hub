@@ -115,6 +115,13 @@ function dashboard(
   }
 }
 
+const snapshotProps = {
+  updatedLabel: "Updated Dec 3, 2026, 9:00 AM America/Phoenix",
+  notice: null,
+  filterNote: null,
+  eventsUnavailable: false,
+}
+
 describe("department dashboard view", () => {
   it("pins Company Avg and formats rush as a percent", () => {
     render(
@@ -123,6 +130,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("processing")}
         query={query}
         canViewEvents
+        {...snapshotProps}
       />
     )
 
@@ -166,6 +174,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("underwriting")}
         query={query}
         canViewEvents
+        {...snapshotProps}
       />
     )
 
@@ -204,6 +213,7 @@ describe("department dashboard view", () => {
         dashboard={dashboard("processing")}
         query={query}
         canViewEvents={false}
+        {...snapshotProps}
       />
     )
 
@@ -220,5 +230,29 @@ describe("department dashboard view", () => {
     ).not.toBeInTheDocument()
     expect(screen.getByRole("combobox", { name: "Branch" })).toBeVisible()
     expect(screen.getByRole("combobox", { name: "Org" })).toBeVisible()
+    expect(
+      screen.getByText("Updated Dec 3, 2026, 9:00 AM America/Phoenix")
+    ).toBeVisible()
+  })
+
+  it("shows a delayed notice and keeps the page when events fail", () => {
+    render(
+      <DepartmentDashboardView
+        config={DEPARTMENT_DASHBOARDS.processing}
+        dashboard={dashboard("processing")}
+        query={query}
+        canViewEvents
+        {...snapshotProps}
+        notice="This report is delayed. Showing data from Dec 1, 2026."
+        eventsUnavailable
+      />
+    )
+
+    expect(
+      screen.getByText("This report is delayed. Showing data from Dec 1, 2026.")
+    ).toBeVisible()
+    expect(screen.getByText("Events are unavailable right now.")).toBeVisible()
+    expect(screen.getByText("Ada Processor")).toBeVisible()
+    expect(screen.queryByText("Data load failed")).not.toBeInTheDocument()
   })
 })

@@ -18,6 +18,11 @@ import type {
   TargetTableName,
   TransformedRowResult,
 } from "../_shared/types.ts";
+import {
+  clipErrorMessage,
+  errorFromSyncResponse,
+  ingestLogRecords,
+} from "../_shared/ingest-log.ts";
 import { chunkArray, jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
 
@@ -64,6 +69,16 @@ const CORS_HEADERS: Record<string, string> = {
 };
 const ROW_INGEST_LOG_CHUNK_SIZE = 100;
 const TARGET_UPSERT_CHUNK_SIZE = 100;
+const HASH_LOOKUP_CHUNK_SIZE = 2000;
+const DASHBOARD_SNAPSHOT_SOURCES = new Set([
+  "production_data",
+  "processing_events",
+  "underwriting_events",
+]);
+
+function hubAlert(kind: string, fields: Record<string, unknown>): void {
+  log("error", "[hub-alert]", { kind, ...fields });
+}
 
 function getErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -251,9 +266,16 @@ async function insertRowIngestLogs(rows: Array<Record<string, unknown>>): Promis
   if (!rows.length) return;
   const supabase = getRawClient();
 
-  for (const chunk of chunkArray(rows, ROW_INGEST_LOG_CHUNK_SIZE)) {
-    const { error } = await supabase.from("row_ingest_log").insert(chunk);
-    if (error) throw new Error(`Unable to insert row ingest logs: ${error.message}`);
+  try {
+    for (const chunk of chunkArray(rows, ROW_INGEST_LOG_CHUNK_SIZE)) {
+      const { error } = await supabase.from("row_ingest_log").insert(chunk);
+      if (error) {
+        log("error", "row ingest log insert failed", { error: error.message });
+        return;
+      }
+    }
+  } catch (err) {
+    log("error", "row ingest log insert failed", { error: getErrorMessage(err) });
   }
 }
 
@@ -337,12 +359,12 @@ async function loadExistingHashes(
   const supabase = getRawClient();
   const map = new Map<string, string>();
 
-  for (const chunk of chunkArray(keys, 100)) {
+  for (const chunk of chunkArray(keys, HASH_LOOKUP_CHUNK_SIZE)) {
     if (!chunk.length) continue;
-    const { data, error } = await supabase
-      .from(tableName)
-      .select("external_row_key,source_record_hash")
-      .in("external_row_key", chunk);
+    const { data, error } = await supabase.rpc("load_source_record_hashes", {
+      p_table: tableName,
+      p_keys: chunk,
+    });
 
     if (error) {
       throw new Error(`Unable to load existing rows from raw.${tableName}: ${error.message}`);
@@ -462,7 +484,90 @@ async function continueRun(input: {
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Unable to continue data sync: ${text.slice(0, 500)}`);
+    throw new Error(
+      `Unable to continue data sync: ${errorFromSyncResponse(text, res.status)}`,
+    );
+  }
+}
+
+function dashboardDepartmentsForSource(sourceKey: string): string[] {
+  if (sourceKey === "production_data") return ["processing", "underwriting"];
+  if (sourceKey === "processing_events") return ["processing"];
+  if (sourceKey === "underwriting_events") return ["underwriting"];
+  return [];
+}
+
+async function recordSyncAlert(input: {
+  kind: string;
+  sourceKey: string;
+  runId: string;
+  message: string;
+  durationMs?: number;
+  department?: string;
+}): Promise<void> {
+  hubAlert(input.kind, {
+    source: input.sourceKey,
+    department: input.department ?? null,
+    duration_ms: input.durationMs ?? null,
+    message: input.message,
+    run_id: input.runId,
+  });
+  try {
+    const { error } = await getServiceClient().schema("data").rpc("insert_hub_alert", {
+      p_kind: input.kind,
+      p_message: input.message,
+      p_source_key: input.sourceKey,
+      p_department: input.department ?? null,
+      p_run_id: input.runId,
+      p_duration_ms: input.durationMs ?? null,
+      p_details: {},
+    });
+    if (error) {
+      log("error", "hub alert insert failed", { error: error.message, kind: input.kind });
+    }
+  } catch (err) {
+    log("error", "hub alert insert failed", { error: getErrorMessage(err), kind: input.kind });
+  }
+}
+
+async function refreshDepartmentSnapshots(sourceKey: string, runId: string): Promise<void> {
+  for (const department of dashboardDepartmentsForSource(sourceKey)) {
+    const started = Date.now();
+    try {
+      const { error } = await getServiceClient().schema("data").rpc(
+        "refresh_department_dashboard_snapshots",
+        { p_department: department, p_sync_run_id: runId },
+      );
+      const durationMs = Date.now() - started;
+      if (error) {
+        await recordSyncAlert({
+          kind: "refresh_failed",
+          sourceKey,
+          runId,
+          department,
+          durationMs,
+          message: error.message,
+        });
+        continue;
+      }
+      if (durationMs > 3000) {
+        hubAlert("refresh_slow", {
+          source: sourceKey,
+          department,
+          duration_ms: durationMs,
+          message: `Snapshot refresh took ${durationMs} ms.`,
+        });
+      }
+    } catch (err) {
+      await recordSyncAlert({
+        kind: "refresh_failed",
+        sourceKey,
+        runId,
+        department,
+        durationMs: Date.now() - started,
+        message: getErrorMessage(err),
+      });
+    }
   }
 }
 
@@ -676,19 +781,13 @@ Deno.serve(async (req) => {
 
       await upsertTargetRows(targetTableName, upsertRows);
 
-      const ingestLogs = actions.map(({ action, item, errorMessage: actionError }) => ({
-        run_id: runId,
-        source_config_id: source.id,
-        source_key: source.source_key,
-        target_table: source.target_table,
-        external_row_key: item.external_row_key,
-        source_record_hash: item.source_record_hash,
-        action,
-        error_message: actionError ?? null,
-        payload: item.row,
+      await insertRowIngestLogs(ingestLogRecords({
+        runId,
+        sourceConfigId: source.id,
+        sourceKey: source.source_key,
+        targetTable: source.target_table,
+        actions,
       }));
-
-      await insertRowIngestLogs(ingestLogs);
 
       if (actions.some((a) => a.action === "failed")) {
         status = "partial";
@@ -719,7 +818,7 @@ Deno.serve(async (req) => {
       inserted_count: cumulativeInsertedCount,
       updated_count: cumulativeUpdatedCount,
       skipped_count: cumulativeSkippedCount,
-      error_message: errorMessage,
+      error_message: clipErrorMessage(errorMessage),
       response_metadata: {
         sourceType: source.source_type,
         sourceKey: source.source_key,
@@ -743,17 +842,43 @@ Deno.serve(async (req) => {
         nextStartAt,
         maxRowsPerRun: chunkMaxRowsPerRun,
       }).catch(async (err) => {
-        errorMessage = getErrorMessage(err);
+        errorMessage = clipErrorMessage(getErrorMessage(err));
         status = "failed";
         await updateRun(runId, {
           completed_at: new Date().toISOString(),
           status,
           error_message: errorMessage,
         });
+        if (DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
+          await recordSyncAlert({
+            kind: "sync_failed",
+            sourceKey: source.source_key,
+            runId,
+            message: errorMessage ?? "Data sync failed.",
+          });
+        }
       });
 
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
         EdgeRuntime.waitUntil(continuation);
+      }
+    }
+
+    if (!shouldContinue && DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
+      if (status === "failed" || status === "partial") {
+        await recordSyncAlert({
+          kind: "sync_failed",
+          sourceKey: source.source_key,
+          runId,
+          message: errorMessage ?? `Data sync ${status}.`,
+        });
+      } else if (status === "success") {
+        const refresh = refreshDepartmentSnapshots(source.source_key, runId);
+        if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
+          EdgeRuntime.waitUntil(refresh);
+        } else {
+          await refresh;
+        }
       }
     }
 
@@ -796,7 +921,7 @@ Deno.serve(async (req) => {
       error: errorMessage,
     });
   } catch (err) {
-    errorMessage = getErrorMessage(err);
+    errorMessage = clipErrorMessage(getErrorMessage(err));
     status = "failed";
 
     try {
@@ -821,6 +946,14 @@ Deno.serve(async (req) => {
         data_captured: dataCaptured,
         error_message: errorMessage,
       });
+      if (source && DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
+        await recordSyncAlert({
+          kind: "sync_failed",
+          sourceKey: source.source_key,
+          runId,
+          message: errorMessage ?? "Data sync failed.",
+        });
+      }
     } catch (updateErr) {
       log("error", "failed to persist error state", {
         runId,
@@ -837,6 +970,7 @@ Deno.serve(async (req) => {
 
     return jsonResponseWithCors(
       {
+        error: errorMessage,
         success: false,
         sourceKey: source.source_key,
         runId,
@@ -856,7 +990,6 @@ Deno.serve(async (req) => {
         targetTable: source.target_table,
         isHypercube: false,
         columnSummary: null,
-        error: errorMessage,
       },
       500,
     );

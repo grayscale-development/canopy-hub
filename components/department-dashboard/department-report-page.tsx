@@ -1,17 +1,44 @@
 import { redirect } from "next/navigation"
-import { randomUUID } from "node:crypto"
+import type { ReactNode } from "react"
 
+import { AppSidebar } from "@/components/app-sidebar"
 import { DepartmentDashboardView } from "@/components/department-dashboard/department-dashboard"
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbList,
+  BreadcrumbPage,
+} from "@/components/ui/breadcrumb"
+import { Separator } from "@/components/ui/separator"
+import {
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from "@/components/ui/sidebar"
 import {
   DEPARTMENT_DASHBOARDS,
   parseDepartmentDashboardQuery,
   type DepartmentId,
 } from "@/lib/department-dashboard"
-import { fetchDepartmentDashboard } from "@/lib/hub-data"
+import { loadDepartmentReport } from "@/lib/hub-data"
 import { DEPARTMENT_DASHBOARD_EVENTS_VIEW_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
-import { getBusinessCalendarDate } from "@/lib/leaderboard-month"
+
+function ReportMessage({
+  title,
+  message,
+}: {
+  title: string
+  message: string
+}) {
+  return (
+    <div className="px-1 py-2">
+      <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
+      <p className="mt-3 max-w-2xl text-sm text-muted-foreground">{message}</p>
+    </div>
+  )
+}
 
 export async function DepartmentReportPage({
   department,
@@ -46,45 +73,75 @@ export async function DepartmentReportPage({
         page: 1,
       }
 
-  let loadError: string | null = null
-  let dashboard: Awaited<ReturnType<typeof fetchDepartmentDashboard>> | null =
-    null
+  const report = await loadDepartmentReport({
+    department,
+    query: dashboardQuery,
+    includeEvents: canViewEvents,
+  })
 
-  try {
-    dashboard = await fetchDepartmentDashboard({
-      department,
-      query: dashboardQuery,
-      includeEvents: canViewEvents,
-      referenceDate: getBusinessCalendarDate(),
-    })
-  } catch (error) {
-    const referenceId = randomUUID().slice(0, 8)
-    console.error("Department dashboard data load failed", {
-      referenceId,
-      department,
-      error,
-    })
-    loadError = `Data load failed. Reference: ${referenceId}.`
-  }
-
-  if (loadError || !dashboard) {
-    return (
-      <main className="flex min-h-screen items-center justify-center bg-background p-6 text-sm text-destructive">
-        {loadError ?? "Data load failed."}
-      </main>
+  let body: ReactNode
+  if (report.status === "ready") {
+    body = (
+      <DepartmentDashboardView
+        config={config}
+        dashboard={report.dashboard}
+        query={dashboardQuery}
+        canViewEvents={canViewEvents}
+        updatedLabel={report.updatedLabel}
+        notice={report.notice}
+        filterNote={report.filterNote}
+        eventsUnavailable={report.eventsUnavailable}
+      />
+    )
+  } else if (report.status === "unsupported") {
+    body = (
+      <ReportMessage
+        title={config.title}
+        message="Choose one of branch, organization, or month."
+      />
+    )
+  } else if (report.status === "missing") {
+    body = (
+      <ReportMessage
+        title={config.title}
+        message="This report is not ready yet."
+      />
+    )
+  } else {
+    body = (
+      <ReportMessage
+        title={config.title}
+        message="This report could not be loaded."
+      />
     )
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto w-full max-w-[1900px] px-4 py-6 md:px-6">
-        <DepartmentDashboardView
-          config={config}
-          dashboard={dashboard}
-          query={dashboardQuery}
-          canViewEvents={canViewEvents}
-        />
-      </div>
-    </main>
+    <SidebarProvider>
+      <AppSidebar activePath="/reports" />
+      <SidebarInset className="min-w-0 overflow-x-hidden">
+        <header className="flex h-16 shrink-0 items-center gap-2 border-b px-4">
+          <SidebarTrigger className="-ml-1" />
+          <Separator
+            orientation="vertical"
+            className="mr-2 data-vertical:h-4 data-vertical:self-auto"
+          />
+          <Breadcrumb>
+            <BreadcrumbList>
+              <BreadcrumbItem>
+                <BreadcrumbPage className="whitespace-nowrap truncate">
+                  {config.title}
+                </BreadcrumbPage>
+              </BreadcrumbItem>
+            </BreadcrumbList>
+          </Breadcrumb>
+        </header>
+        <main className="min-h-screen bg-background text-foreground">
+          <div className="mx-auto w-full max-w-[1900px] px-4 py-6 md:px-6">
+            {body}
+          </div>
+        </main>
+      </SidebarInset>
+    </SidebarProvider>
   )
 }

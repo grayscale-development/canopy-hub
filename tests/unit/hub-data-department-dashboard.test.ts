@@ -1,25 +1,29 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { DepartmentDashboardQuery } from "@/lib/department-dashboard"
 
 const mocks = vi.hoisted(() => ({
-  client: undefined as unknown,
-  rpc: vi.fn(),
+  createClient: vi.fn(),
+  recordHubAlert: vi.fn(async () => undefined),
 }))
 
 vi.mock("@/lib/supabase/server", () => ({
-  createSupabaseServerClient: vi.fn(async () => mocks.client),
+  createSupabaseServerClient: mocks.createClient,
 }))
 
-import { fetchDepartmentDashboard } from "@/lib/hub-data"
+vi.mock("@/lib/hub-alerts", () => ({
+  recordHubAlert: mocks.recordHubAlert,
+}))
+
+import { loadDepartmentReport } from "@/lib/hub-data"
 
 const query: DepartmentDashboardQuery = {
-  branchId: "B1",
-  eventMonth: "2026-10-01",
-  eventWeek: "2026-10-05",
-  eventName: "Funded",
-  orgId: "PA1",
-  page: 3,
+  branchId: null,
+  eventMonth: null,
+  eventWeek: null,
+  eventName: null,
+  orgId: null,
+  page: 1,
 }
 
 const payload = {
@@ -36,68 +40,330 @@ const payload = {
   employees: [],
   organizations: [],
   events: {
-    total: 1,
-    limit: 100,
+    total: 4,
+    limit: 0,
     offset: 0,
-    rows: [{ app_id: "LN1", event: "Funded", event_date: "2026-10-15" }],
+    rows: [],
   },
 }
 
-describe("fetchDepartmentDashboard event access", () => {
+const eventPage = {
+  total: 1,
+  limit: 100,
+  offset: 0,
+  rows: [{ app_id: "LN1", event: "Funded", event_date: "2026-10-15" }],
+}
+
+function snapshotClient(input: {
+  snapshot: { data: unknown; error: { message: string } | null }
+  events?: { data: unknown; error: { message: string } | null }
+}) {
+  const request = {
+    select: vi.fn(),
+    eq: vi.fn(),
+    is: vi.fn(),
+    maybeSingle: vi.fn(async () => input.snapshot),
+  }
+  request.select.mockReturnValue(request)
+  request.eq.mockReturnValue(request)
+  request.is.mockReturnValue(request)
+  return {
+    schema: vi.fn(() => ({
+      from: vi.fn(() => request),
+      rpc: vi.fn(async (name: string) => {
+        if (name !== "get_department_dashboard_events") {
+          throw new Error(`Unexpected RPC ${name}`)
+        }
+        return input.events ?? { data: eventPage, error: null }
+      }),
+    })),
+  }
+}
+
+function queueClients(
+  ...clients: Array<ReturnType<typeof snapshotClient>>
+) {
+  mocks.createClient.mockImplementation(async () => {
+    const next = clients.shift()
+    if (!next) throw new Error("Unexpected Supabase client")
+    return next
+  })
+}
+
+describe("loadDepartmentReport", () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.client = {
-      schema: vi.fn(() => ({ rpc: mocks.rpc })),
-    }
-    mocks.rpc.mockResolvedValue({ data: payload, error: null })
+    delete process.env.DASHBOARD_SNAPSHOT_FORCE_READ_FAILURE
   })
 
-  it("requests and returns an empty event payload when event access is denied", async () => {
-    const dashboard = await fetchDepartmentDashboard({
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete process.env.DASHBOARD_SNAPSHOT_FORCE_READ_FAILURE
+  })
+
+  it("reads one snapshot row and does not call the live dashboard RPC", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      }),
+      snapshotClient({
+        snapshot: { data: null, error: null },
+        events: { data: eventPage, error: null },
+      })
+    )
+
+    const report = await loadDepartmentReport({
       department: "processing",
-      query,
-      includeEvents: false,
-      referenceDate: new Date("2026-10-30T12:00:00.000Z"),
+      query: { ...query, branchId: "B1", eventWeek: "2026-10-05" },
+      includeEvents: true,
+      now: new Date("2026-12-03T18:00:00.000Z"),
     })
 
-    expect(mocks.rpc).toHaveBeenCalledWith("get_department_dashboard", {
-      p_department: "processing",
-      p_branch_id: "B1",
-      p_event_month: "2026-10-01",
-      p_event_week: "2026-10-05",
-      p_event: "Funded",
-      p_org_id: "PA1",
-      p_event_limit: 0,
-      p_event_offset: 0,
-      p_reference_date: "2026-10-30",
+    expect(report.status).toBe("ready")
+    if (report.status !== "ready") return
+    expect(report.dashboard.filters.branches).toEqual([
+      { id: "B1", label: "North" },
+    ])
+    expect(report.dashboard.events.rows).toEqual([
+      expect.objectContaining({ appId: "LN1", eventName: "Funded" }),
+    ])
+    expect(report.filterNote).toContain("Week and event filters")
+    expect(report.updatedLabel).toContain("America/Phoenix")
+    expect(report.notice).toBeNull()
+    expect(mocks.createClient).toHaveBeenCalledTimes(2)
+  })
+
+  it("empties event filters when the caller cannot view events", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query: {
+        ...query,
+        branchId: "B1",
+        eventWeek: "2026-10-05",
+        eventName: "Funded",
+      },
+      includeEvents: false,
+      now: new Date("2026-12-03T18:00:00.000Z"),
     })
-    expect(dashboard.events).toEqual({
+
+    expect(report.status).toBe("ready")
+    if (report.status !== "ready") return
+    expect(report.dashboard.events).toEqual({
       total: 0,
       limit: 0,
       offset: 0,
       rows: [],
     })
-    expect(dashboard.filters).toMatchObject({
-      branches: [{ id: "B1", label: "North" }],
-      months: [],
-      weeks: [],
-      events: [],
-      orgs: [{ id: "PA1", label: "Org One" }],
-    })
+    expect(report.dashboard.filters.months).toEqual([])
+    expect(report.dashboard.filters.weeks).toEqual([])
+    expect(report.dashboard.filters.events).toEqual([])
+    expect(report.dashboard.filters.branches).toEqual([
+      { id: "B1", label: "North" },
+    ])
+    expect(mocks.createClient).toHaveBeenCalledTimes(1)
   })
 
-  it("defaults the reference date to today in Mountain time, not UTC", async () => {
-    vi.useFakeTimers()
-    // 8:30 PM MST on Nov 18 is already Nov 19 in UTC.
-    vi.setSystemTime(new Date("2026-11-19T03:30:00.000Z"))
-    try {
-      await fetchDepartmentDashboard({ department: "processing", query })
-      expect(mocks.rpc).toHaveBeenCalledWith(
-        "get_department_dashboard",
-        expect.objectContaining({ p_reference_date: "2026-11-18" })
-      )
-    } finally {
-      vi.useRealTimers()
-    }
+  it("retries a failed snapshot read once", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: { data: null, error: { message: "timeout" } },
+      }),
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: false,
+      now: new Date("2026-12-03T18:00:00.000Z"),
+    })
+
+    expect(report.status).toBe("ready")
+    expect(mocks.createClient).toHaveBeenCalledTimes(2)
+  })
+
+  it("returns failed after the retry and does not fall back to the live RPC", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: { data: null, error: { message: "timeout" } },
+      }),
+      snapshotClient({
+        snapshot: { data: null, error: { message: "timeout again" } },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: true,
+    })
+
+    expect(report).toEqual({ status: "failed" })
+    expect(mocks.createClient).toHaveBeenCalledTimes(2)
+  })
+
+  it("returns missing when no snapshot row exists", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: { data: null, error: null },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "underwriting",
+      query,
+      includeEvents: false,
+    })
+
+    expect(report).toEqual({ status: "missing" })
+  })
+
+  it("refuses a branch plus organization without reading another snapshot", async () => {
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query: { ...query, branchId: "B1", orgId: "PA1" },
+    })
+
+    expect(report).toEqual({ status: "unsupported" })
+    expect(mocks.createClient).not.toHaveBeenCalled()
+  })
+
+  it("marks a snapshot past the next business day as delayed and still returns numbers", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-04T18:00:00.000Z" },
+          error: null,
+        },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: false,
+      now: new Date("2026-12-08T15:00:00.000Z"),
+    })
+
+    expect(report.status).toBe("ready")
+    if (report.status !== "ready") return
+    expect(report.freshness).toBe("delayed")
+    expect(report.notice).toBe(
+      "This report is delayed. Showing data from Dec 4, 2026."
+    )
+    expect(report.dashboard.windowEnd).toBe("2026-10-31")
+  })
+
+  it("keeps the summary when the event query fails", async () => {
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      }),
+      snapshotClient({
+        snapshot: { data: null, error: null },
+        events: { data: null, error: { message: "canceling statement" } },
+      })
+    )
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: true,
+      now: new Date("2026-12-03T18:00:00.000Z"),
+    })
+
+    expect(report.status).toBe("ready")
+    if (report.status !== "ready") return
+    expect(report.eventsUnavailable).toBe(true)
+    expect(report.dashboard.events.rows).toEqual([])
+  })
+
+  it("alerts when a snapshot read takes longer than 3 seconds", async () => {
+    const stamps = [0, 0, 4_001, 4_001]
+    let calls = 0
+    vi.spyOn(Date, "now").mockImplementation(
+      () => stamps[Math.min(calls++, stamps.length - 1)] ?? 0
+    )
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      })
+    )
+
+    await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: false,
+      now: new Date("2026-12-03T18:00:00.000Z"),
+    })
+
+    expect(mocks.recordHubAlert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "snapshot_read_slow",
+        department: "processing",
+        durationMs: 4001,
+      })
+    )
+  })
+
+  it("does not alert a snapshot read of exactly 3 seconds", async () => {
+    const stamps = [0, 0, 3_000, 3_000]
+    let calls = 0
+    vi.spyOn(Date, "now").mockImplementation(
+      () => stamps[Math.min(calls++, stamps.length - 1)] ?? 0
+    )
+    queueClients(
+      snapshotClient({
+        snapshot: {
+          data: { payload, computed_at: "2026-12-03T16:00:00.000Z" },
+          error: null,
+        },
+      })
+    )
+
+    await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: false,
+      now: new Date("2026-12-03T18:00:00.000Z"),
+    })
+
+    expect(mocks.recordHubAlert).not.toHaveBeenCalled()
+  })
+
+  it("fails both attempts when the dev read-failure flag is set", async () => {
+    process.env.DASHBOARD_SNAPSHOT_FORCE_READ_FAILURE = "1"
+
+    const report = await loadDepartmentReport({
+      department: "processing",
+      query,
+      includeEvents: true,
+    })
+
+    expect(report).toEqual({ status: "failed" })
+    expect(mocks.createClient).not.toHaveBeenCalled()
   })
 })

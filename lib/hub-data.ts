@@ -1,16 +1,24 @@
 import "server-only"
 
+import { randomUUID } from "node:crypto"
+
+import {
+  delayedReportNotice,
+  formatUpdatedAt,
+  isSlowDuration,
+  snapshotFreshness,
+} from "@/lib/dashboard-freshness"
 import {
   DEPARTMENT_EVENT_PAGE_SIZE,
+  departmentSnapshotKey,
   parseDepartmentDashboardPayload,
+  parseDepartmentEventPage,
   type DepartmentDashboard,
   type DepartmentDashboardQuery,
   type DepartmentId,
 } from "@/lib/department-dashboard"
-import {
-  getBusinessCalendarDate,
-  getLeaderboardPostedMonth,
-} from "@/lib/leaderboard-month"
+import { recordHubAlert } from "@/lib/hub-alerts"
+import { getLeaderboardPostedMonth } from "@/lib/leaderboard-month"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import type { CanopyProductionSeries } from "@/lib/hub-metrics"
 
@@ -2567,57 +2575,198 @@ export async function fetchCurrentMonthLeaderboardFiles({
   })
 }
 
-export async function fetchDepartmentDashboard({
+export type DepartmentReportLoad =
+  | {
+      status: "ready"
+      dashboard: DepartmentDashboard
+      computedAt: string
+      freshness: "fresh" | "delayed"
+      updatedLabel: string
+      notice: string | null
+      filterNote: string | null
+      eventsUnavailable: boolean
+    }
+  | {
+      status: "missing" | "unsupported" | "failed"
+    }
+
+function snapshotReadForcedFailure() {
+  return (
+    process.env.NODE_ENV !== "production" &&
+    process.env.DASHBOARD_SNAPSHOT_FORCE_READ_FAILURE === "1"
+  )
+}
+
+async function readSnapshotRow(
+  department: DepartmentId,
+  branchId: string,
+  orgId: string,
+  eventMonth: string | null
+) {
+  if (snapshotReadForcedFailure()) {
+    throw new Error("Forced department dashboard snapshot read failure.")
+  }
+  const supabase = await createSupabaseServerClient()
+  let request = supabase
+    .schema("data")
+    .from("department_dashboard_snapshots")
+    .select("payload, computed_at")
+    .eq("department", department)
+    .eq("branch_id", branchId)
+    .eq("org_id", orgId)
+  request = eventMonth
+    ? request.eq("event_month", eventMonth)
+    : request.is("event_month", null)
+  const { data, error } = await request.maybeSingle()
+  if (error) {
+    throw new Error(error.message)
+  }
+  return data as { payload: unknown; computed_at: string } | null
+}
+
+async function readSnapshotWithRetry(
+  department: DepartmentId,
+  branchId: string,
+  orgId: string,
+  eventMonth: string | null
+) {
+  try {
+    return await readSnapshotRow(department, branchId, orgId, eventMonth)
+  } catch (error) {
+    console.error("Department dashboard snapshot read failed", {
+      department,
+      attempt: 1,
+      error,
+    })
+    return readSnapshotRow(department, branchId, orgId, eventMonth)
+  }
+}
+
+export async function loadDepartmentReport({
   department,
   query,
   includeEvents = true,
-  referenceDate = getBusinessCalendarDate(),
+  now = new Date(),
 }: {
   department: DepartmentId
   query: DepartmentDashboardQuery
   includeEvents?: boolean
-  referenceDate?: Date
-}): Promise<DepartmentDashboard> {
-  const supabase = await createSupabaseServerClient()
-  const { data, error } = await supabase
-    .schema("data")
-    .rpc("get_department_dashboard", {
-      p_department: department,
-      p_branch_id: query.branchId,
-      p_event_month: query.eventMonth,
-      p_event_week: query.eventWeek,
-      p_event: query.eventName,
-      p_org_id: query.orgId,
-      p_event_limit: includeEvents ? DEPARTMENT_EVENT_PAGE_SIZE : 0,
-      p_event_offset: includeEvents
-        ? (query.page - 1) * DEPARTMENT_EVENT_PAGE_SIZE
-        : 0,
-      p_reference_date: toIsoDate(referenceDate),
+  now?: Date
+}): Promise<DepartmentReportLoad> {
+  const pageStarted = Date.now()
+  const key = departmentSnapshotKey(query)
+  if (!key.supported) {
+    return { status: "unsupported" }
+  }
+
+  const readStarted = Date.now()
+  let row: { payload: unknown; computed_at: string } | null = null
+  let readFailed = false
+  try {
+    row = await readSnapshotWithRetry(
+      department,
+      key.branchId,
+      key.orgId,
+      key.eventMonth
+    )
+  } catch (error) {
+    readFailed = true
+    console.error("Department dashboard snapshot read failed", {
+      department,
+      attempt: 2,
+      error,
     })
-
-  if (error) {
-    throw new Error(error.message)
   }
 
-  const dashboard = parseDepartmentDashboardPayload(department, data)
-
-  if (includeEvents) {
-    return dashboard
+  const readMs = Date.now() - readStarted
+  if (isSlowDuration(readMs)) {
+    await recordHubAlert({
+      kind: "snapshot_read_slow",
+      department,
+      durationMs: readMs,
+      message: `Snapshot read took ${readMs} ms.`,
+    })
+  }
+  if (readFailed) {
+    return { status: "failed" }
   }
 
-  return {
-    ...dashboard,
-    filters: {
+  if (!row?.computed_at || !row.payload) {
+    return { status: "missing" }
+  }
+
+  const dashboard = parseDepartmentDashboardPayload(department, row.payload)
+  const computedAt = new Date(row.computed_at)
+  if (Number.isNaN(computedAt.getTime())) {
+    return { status: "failed" }
+  }
+  const freshness = snapshotFreshness(computedAt, now)
+  let eventsUnavailable = false
+
+  if (!includeEvents) {
+    dashboard.filters = {
       ...dashboard.filters,
       months: [],
       weeks: [],
       events: [],
-    },
-    events: {
-      total: 0,
-      limit: 0,
-      offset: 0,
-      rows: [],
-    },
+    }
+    dashboard.events = { total: 0, limit: 0, offset: 0, rows: [] }
+  } else {
+    try {
+      const supabase = await createSupabaseServerClient()
+      const { data, error } = await supabase
+        .schema("data")
+        .rpc("get_department_dashboard_events", {
+          p_department: department,
+          p_branch_id: query.branchId,
+          p_event_month: query.eventMonth,
+          p_event_week: query.eventWeek,
+          p_event: query.eventName,
+          p_org_id: query.orgId,
+          p_event_limit: DEPARTMENT_EVENT_PAGE_SIZE,
+          p_event_offset: (query.page - 1) * DEPARTMENT_EVENT_PAGE_SIZE,
+          p_reference_date: dashboard.windowEnd,
+        })
+      if (error) {
+        throw new Error(error.message)
+      }
+      dashboard.events = parseDepartmentEventPage(data)
+    } catch (error) {
+      console.error("Department dashboard events failed", { department, error })
+      eventsUnavailable = true
+      dashboard.events = { total: 0, limit: 0, offset: 0, rows: [] }
+    }
+  }
+
+  const filterNote =
+    query.eventWeek || query.eventName
+      ? "Week and event filters apply to the event list. Summary tables use the daily snapshot."
+      : null
+
+  const pageMs = Date.now() - pageStarted
+  if (isSlowDuration(pageMs)) {
+    const referenceId = randomUUID().slice(0, 8)
+    console.error("Department dashboard page load was slow", {
+      referenceId,
+      department,
+      durationMs: pageMs,
+    })
+    await recordHubAlert({
+      kind: "page_slow",
+      department,
+      durationMs: pageMs,
+      message: `Department dashboard page took ${pageMs} ms.`,
+    })
+  }
+
+  return {
+    status: "ready",
+    dashboard,
+    computedAt: row.computed_at,
+    freshness,
+    updatedLabel: formatUpdatedAt(computedAt),
+    notice: freshness === "delayed" ? delayedReportNotice(computedAt) : null,
+    filterNote,
+    eventsUnavailable,
   }
 }
