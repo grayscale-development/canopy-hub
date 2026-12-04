@@ -111,7 +111,7 @@ only curated sources and files does not demonstrate Wiki index coverage.
 - Unit/API tests cover user-client propagation, denied snippets/citations,
   draft indexing, user Storage access, and MCP bearer-only rejection.
 - `tests/db/milo-permissions.test.ts` covers real RLS with manager, Wiki viewer,
-  settings user, and a user without Beta access; direct tools, snippets/citations,
+  settings user, and a signed-in user with no permissions; direct tools, snippets/citations,
   asset signing/reading, publication/ancestor changes without reindexing,
   public source classes, site gates, and rejection of source/chunk forgery.
 - Run DB tests only against a fresh local Supabase test stack. The fixtures use

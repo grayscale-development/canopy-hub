@@ -153,3 +153,11 @@ Promote the previous Vercel deploy, then run `docs/retire-beta1/ROLLBACK.sql`. T
 - Push, pull request, comments, merge, deploy.
 - Connections to staging or production.
 - Any other worktree or the shared Supabase ports.
+
+## Second review
+
+Verdict: ship.
+
+Nits: doc wording fixed in `docs/milo-knowledge-access.md` so the coverage bullet says a signed-in user with no permissions. The hardening test is text-only. Live coverage is `tests/db/retire-beta1.test.ts`.
+
+Residual: Milo chat has no per-user quota (pre-existing, follow-up).
