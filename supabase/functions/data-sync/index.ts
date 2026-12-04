@@ -919,17 +919,25 @@ Deno.serve(async (req) => {
       }).catch(async (err) => {
         errorMessage = clipErrorMessage(getErrorMessage(err));
         status = "failed";
-        await updateRun(runId, {
-          completed_at: new Date().toISOString(),
-          status,
-          error_message: errorMessage,
-        });
-        if (DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
-          await recordSyncAlert({
-            kind: "sync_failed",
-            sourceKey: source.source_key,
+        try {
+          await updateRun(runId, {
+            completed_at: new Date().toISOString(),
+            status,
+            error_message: errorMessage,
+          });
+          if (DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
+            await recordSyncAlert({
+              kind: "sync_failed",
+              sourceKey: source.source_key,
+              runId,
+              message: errorMessage ?? "Data sync failed.",
+            });
+          }
+        } catch (updateErr) {
+          log("error", "failed to persist continue-run failure", {
             runId,
-            message: errorMessage ?? "Data sync failed.",
+            sourceKey: source.source_key,
+            error: getErrorMessage(updateErr),
           });
         }
         await queueHandoff.handoffIfTerminal({
