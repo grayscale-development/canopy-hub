@@ -13,6 +13,28 @@ function readMigration(name: string) {
   return fs.readFileSync(path.resolve("supabase/migrations", name), "utf8")
 }
 
+const eventsSignature =
+  "text, text, date, date, text, text, integer, integer, date"
+
+function previousEventsFunctionSql() {
+  const source = readMigration(
+    "202612030001_department_dashboard_snapshots.sql"
+  )
+  const marker =
+    "create or replace function data.get_department_dashboard_events("
+  const start = source.indexOf(marker)
+  const end = source.indexOf("$function$;", start)
+  if (start < 0 || end < 0) {
+    throw new Error("previous events function not found")
+  }
+  return source
+    .slice(start, end + "$function$;".length)
+    .replace(
+      marker,
+      "create or replace function data.get_department_dashboard_events_previous("
+    )
+}
+
 async function asRole(role: string, user: string | null, sql: string) {
   await db.exec(
     `set role ${role}; select set_config('request.jwt.claim.sub', '${user ?? ""}', false); select set_config('request.jwt.claim.role', '${role}', false);`
@@ -137,6 +159,7 @@ describe("department dashboard snapshots", () => {
       "202611240005_department_dashboard_io.sql",
       "202612030001_department_dashboard_snapshots.sql",
       "202612030002_ingest_hash_and_log_prune.sql",
+      "202612040002_department_events_definer.sql",
     ]) {
       await db.exec(readMigration(migration))
     }
@@ -239,14 +262,54 @@ describe("department dashboard snapshots", () => {
     const month = `${referenceDate.slice(0, 7)}-01`
     expect(keys.rows).toEqual(
       expect.arrayContaining([
-        { department: "processing", branch_id: "", org_id: "", event_month: null },
-        { department: "processing", branch_id: "B1", org_id: "", event_month: null },
-        { department: "processing", branch_id: "", org_id: "PA1", event_month: null },
-        { department: "processing", branch_id: "", org_id: "", event_month: month },
-        { department: "underwriting", branch_id: "", org_id: "", event_month: null },
-        { department: "underwriting", branch_id: "B1", org_id: "", event_month: null },
-        { department: "underwriting", branch_id: "", org_id: "UW1", event_month: null },
-        { department: "underwriting", branch_id: "", org_id: "", event_month: month },
+        {
+          department: "processing",
+          branch_id: "",
+          org_id: "",
+          event_month: null,
+        },
+        {
+          department: "processing",
+          branch_id: "B1",
+          org_id: "",
+          event_month: null,
+        },
+        {
+          department: "processing",
+          branch_id: "",
+          org_id: "PA1",
+          event_month: null,
+        },
+        {
+          department: "processing",
+          branch_id: "",
+          org_id: "",
+          event_month: month,
+        },
+        {
+          department: "underwriting",
+          branch_id: "",
+          org_id: "",
+          event_month: null,
+        },
+        {
+          department: "underwriting",
+          branch_id: "B1",
+          org_id: "",
+          event_month: null,
+        },
+        {
+          department: "underwriting",
+          branch_id: "",
+          org_id: "UW1",
+          event_month: null,
+        },
+        {
+          department: "underwriting",
+          branch_id: "",
+          org_id: "",
+          event_month: month,
+        },
       ])
     )
 
@@ -319,7 +382,8 @@ describe("department dashboard snapshots", () => {
        where n.nspname = 'app_private'
          and p.proname = 'refresh_department_dashboard_snapshots'`
     )
-    expect(source.rows[0]?.prosrc).toContain("v_duration_ms > 120000")
+    expect(source.rows[0]?.prosrc).toContain("v_duration_ms > 600000")
+    expect(source.rows[0]?.prosrc).not.toContain("v_duration_ms > 120000")
     expect(source.rows[0]?.prosrc).not.toContain("v_duration_ms > 3000")
 
     await db.query(
@@ -395,9 +459,9 @@ describe("department dashboard snapshots", () => {
       authenticated: false,
       service_role: true,
     })
-    expect(readMigration("202612030001_department_dashboard_snapshots.sql")).toContain(
-      "set local statement_timeout = '15min'"
-    )
+    expect(
+      readMigration("202612030001_department_dashboard_snapshots.sql")
+    ).toContain("set local statement_timeout = '15min'")
 
     const inner = await db.query<{
       authenticated: boolean
@@ -440,8 +504,9 @@ describe("department dashboard snapshots", () => {
       eventsUser,
       `select data.get_department_dashboard_events('processing', null, null, null, null, null, 100, 0, (timezone('America/Denver', now()))::date) as payload`
     )
-    const payload = (allowed[0] as { payload: { total: number; rows: unknown[] } })
-      .payload
+    const payload = (
+      allowed[0] as { payload: { total: number; rows: unknown[] } }
+    ).payload
     expect(payload.total).toBeGreaterThan(0)
     expect(payload.rows.length).toBeGreaterThan(0)
 
@@ -458,6 +523,145 @@ describe("department dashboard snapshots", () => {
       "select count(*)::int as n from public.hub_alerts"
     )
     expect(Number((settingsAllowed[0] as { n: number }).n)).toBeGreaterThan(0)
+  })
+
+  it("runs the event list as definer and matches the previous output", async () => {
+    const rights = await db.query<{
+      nspname: string
+      prosecdef: boolean
+    }>(
+      `select n.nspname, p.prosecdef
+       from pg_proc p
+       join pg_namespace n on n.oid = p.pronamespace
+       where p.proname = 'get_department_dashboard_events'
+       order by n.nspname`
+    )
+    expect(rights.rows).toEqual([
+      { nspname: "app_private", prosecdef: true },
+      { nspname: "data", prosecdef: false },
+    ])
+
+    const privileges = await db.query<{
+      data_anon: boolean
+      data_authenticated: boolean
+      data_service: boolean
+      private_public: boolean
+      private_anon: boolean
+      private_authenticated: boolean
+      private_service: boolean
+    }>(
+      `select
+         has_function_privilege('anon', 'data.get_department_dashboard_events(${eventsSignature})', 'execute') as data_anon,
+         has_function_privilege('authenticated', 'data.get_department_dashboard_events(${eventsSignature})', 'execute') as data_authenticated,
+         has_function_privilege('service_role', 'data.get_department_dashboard_events(${eventsSignature})', 'execute') as data_service,
+         has_function_privilege('public', 'app_private.get_department_dashboard_events(${eventsSignature})', 'execute') as private_public,
+         has_function_privilege('anon', 'app_private.get_department_dashboard_events(${eventsSignature})', 'execute') as private_anon,
+         has_function_privilege('authenticated', 'app_private.get_department_dashboard_events(${eventsSignature})', 'execute') as private_authenticated,
+         has_function_privilege('service_role', 'app_private.get_department_dashboard_events(${eventsSignature})', 'execute') as private_service`
+    )
+    expect(privileges.rows[0]).toEqual({
+      data_anon: false,
+      data_authenticated: true,
+      data_service: true,
+      private_public: false,
+      private_anon: false,
+      private_authenticated: true,
+      private_service: true,
+    })
+
+    await expect(
+      asRole(
+        "anon",
+        null,
+        `select data.get_department_dashboard_events('processing', null, null, null, null, null, 100, 0, (timezone('America/Denver', now()))::date)`
+      )
+    ).rejects.toThrow(/permission denied/)
+
+    await expect(
+      asRole(
+        "anon",
+        null,
+        `select app_private.get_department_dashboard_events('processing', null, null, null, null, null, 100, 0, (timezone('America/Denver', now()))::date)`
+      )
+    ).rejects.toThrow(/permission denied/)
+
+    const directDenied = await asRole(
+      "authenticated",
+      settingsUser,
+      `select app_private.get_department_dashboard_events('underwriting', null, null, null, null, null, 100, 0, (timezone('America/Denver', now()))::date) as payload`
+    )
+    expect(directDenied[0]).toMatchObject({
+      payload: { total: 0, limit: 0, offset: 0, rows: [] },
+    })
+
+    await db.exec(previousEventsFunctionSql())
+    await db.exec(
+      `grant execute on function data.get_department_dashboard_events_previous(${eventsSignature}) to authenticated`
+    )
+
+    const dates = await db.query<{ ref: string; month: string; week: string }>(
+      `select
+         (timezone('America/Denver', now()))::date::text as ref,
+         date_trunc('month', (timezone('America/Denver', now()))::date)::date::text as month,
+         date_trunc('week', (timezone('America/Denver', now()))::date)::date::text as week`
+    )
+    const ref = dates.rows[0]?.ref
+    const month = dates.rows[0]?.month
+    const week = dates.rows[0]?.week
+    expect(ref).toMatch(/^\d{4}-\d{2}-\d{2}$/)
+
+    const filters: Array<
+      [
+        string,
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+        string | null,
+      ]
+    > = [
+      ["processing", null, null, null, null, null],
+      ["processing", "B1", null, null, null, null],
+      ["processing", null, null, null, null, "PA1"],
+      ["processing", null, month ?? null, null, null, null],
+      ["processing", null, null, week ?? null, null, null],
+      ["processing", null, null, null, "Funded", null],
+      ["underwriting", null, null, null, null, null],
+      ["underwriting", "B1", null, null, null, null],
+      ["underwriting", null, null, null, null, "UW1"],
+      ["underwriting", null, month ?? null, null, null, null],
+      ["underwriting", null, null, week ?? null, null, null],
+      ["underwriting", null, null, null, "Funded", null],
+    ]
+
+    for (const [
+      department,
+      branch,
+      eventMonth,
+      eventWeek,
+      event,
+      org,
+    ] of filters) {
+      await db.exec(
+        `set role authenticated; select set_config('request.jwt.claim.sub', '${eventsUser}', false); select set_config('request.jwt.claim.role', 'authenticated', false);`
+      )
+      try {
+        const previous = await db.query(
+          `select data.get_department_dashboard_events_previous($1, $2, $3::date, $4::date, $5, $6, 100, 0, $7::date) as payload`,
+          [department, branch, eventMonth, eventWeek, event, org, ref]
+        )
+        const current = await db.query(
+          `select data.get_department_dashboard_events($1, $2, $3::date, $4::date, $5, $6, 100, 0, $7::date) as payload`,
+          [department, branch, eventMonth, eventWeek, event, org, ref]
+        )
+        expect(current.rows[0]).toEqual(previous.rows[0])
+        expect(
+          (current.rows[0] as { payload: { total: number } }).payload.total
+        ).toBeGreaterThan(0)
+      } finally {
+        await db.exec("reset role")
+      }
+    }
   })
 
   it("prunes old ingest rows in batches and loads hashes by primary key", async () => {
