@@ -24,8 +24,16 @@ import {
   errorFromSyncResponse,
   ingestLogRecords,
 } from "../_shared/ingest-log.ts";
-import { chunkArray, jsonResponse } from "../_shared/utils.ts";
+import { jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
+import { createQueueHandoff } from "../_shared/sync-handoff.ts";
+import { parseQueue } from "../_shared/sync-queue.ts";
+import {
+  isStatementTimeout,
+  processChunksWithRetry,
+  retryOnceOnTimeout,
+  supabaseErrorFromUnknown,
+} from "../_shared/sync-retry.ts";
 
 interface SyncRequestBody {
   sourceKey?: string;
@@ -33,6 +41,7 @@ interface SyncRequestBody {
   runId?: string;
   startAt?: number;
   maxRowsPerRun?: number;
+  queue?: string[];
 }
 
 interface RawPayloadInput {
@@ -276,13 +285,12 @@ async function insertRowIngestLogs(rows: Array<Record<string, unknown>>): Promis
   const supabase = getRawClient();
 
   try {
-    for (const chunk of chunkArray(rows, ROW_INGEST_LOG_CHUNK_SIZE)) {
+    await processChunksWithRetry(rows, ROW_INGEST_LOG_CHUNK_SIZE, async (chunk) => {
       const { error } = await supabase.from("row_ingest_log").insert(chunk);
       if (error) {
-        log("error", "row ingest log insert failed", { error: error.message });
-        return;
+        throw supabaseErrorFromUnknown(error, "Unable to insert row ingest logs");
       }
-    }
+    });
   } catch (err) {
     log("error", "row ingest log insert failed", { error: getErrorMessage(err) });
   }
@@ -368,15 +376,18 @@ async function loadExistingHashes(
   const supabase = getRawClient();
   const map = new Map<string, string>();
 
-  for (const chunk of chunkArray(keys, HASH_LOOKUP_CHUNK_SIZE)) {
-    if (!chunk.length) continue;
+  await processChunksWithRetry(keys, HASH_LOOKUP_CHUNK_SIZE, async (chunk) => {
+    if (!chunk.length) return;
     const { data, error } = await supabase.rpc("load_source_record_hashes", {
       p_table: tableName,
       p_keys: chunk,
     });
 
     if (error) {
-      throw new Error(`Unable to load existing rows from raw.${tableName}: ${error.message}`);
+      throw supabaseErrorFromUnknown(
+        error,
+        `Unable to load existing rows from raw.${tableName}`,
+      );
     }
 
     for (const row of data ?? []) {
@@ -384,7 +395,7 @@ async function loadExistingHashes(
         map.set(row.external_row_key as string, row.source_record_hash as string);
       }
     }
-  }
+  });
 
   return map;
 }
@@ -396,13 +407,15 @@ async function upsertTargetRows(
   if (!rows.length) return;
   const supabase = getRawClient();
 
-  for (const chunk of chunkArray(rows, TARGET_UPSERT_CHUNK_SIZE)) {
+  await processChunksWithRetry(rows, TARGET_UPSERT_CHUNK_SIZE, async (chunk) => {
     const { error } = await supabase
       .from(tableName)
       .upsert(chunk, { onConflict: "external_row_key" });
 
-    if (error) throw new Error(`Unable to upsert into raw.${tableName}: ${error.message}`);
-  }
+    if (error) {
+      throw supabaseErrorFromUnknown(error, `Unable to upsert into raw.${tableName}`);
+    }
+  });
 }
 
 function classifyRowActions(
@@ -469,12 +482,10 @@ function dedupeTransformedRows(
   return [...dedupedByKey.values(), ...skippedRows];
 }
 
-async function continueRun(input: {
-  sourceConfigId: string;
-  runId: string;
-  nextStartAt: number;
-  maxRowsPerRun: number;
-}): Promise<void> {
+async function postInternalDataSync(
+  body: Record<string, unknown>,
+  errorPrefix: string,
+): Promise<void> {
   const env = getEnv();
   const res = await fetch(`${env.SUPABASE_URL}/functions/v1/data-sync`, {
     method: "POST",
@@ -483,20 +494,39 @@ async function continueRun(input: {
       apikey: env.SUPABASE_ANON_KEY,
       authorization: `Bearer ${env.INTERNAL_FUNCTION_BEARER_TOKEN}`,
     },
-    body: JSON.stringify({
-      sourceConfigId: input.sourceConfigId,
-      runId: input.runId,
-      startAt: input.nextStartAt,
-      maxRowsPerRun: input.maxRowsPerRun,
-    }),
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
     const text = await res.text();
     throw new Error(
-      `Unable to continue data sync: ${errorFromSyncResponse(text, res.status)}`,
+      `${errorPrefix}: ${errorFromSyncResponse(text, res.status)}`,
     );
   }
+}
+
+async function continueRun(input: {
+  sourceConfigId: string;
+  runId: string;
+  nextStartAt: number;
+  maxRowsPerRun: number;
+  queue: string[];
+}): Promise<void> {
+  await postInternalDataSync({
+    sourceConfigId: input.sourceConfigId,
+    runId: input.runId,
+    startAt: input.nextStartAt,
+    maxRowsPerRun: input.maxRowsPerRun,
+    ...(input.queue.length > 0 ? { queue: input.queue } : {}),
+  }, "Unable to continue data sync");
+}
+
+async function startQueuedSource(sourceConfigId: string, queue: string[]): Promise<void> {
+  await postInternalDataSync({
+    sourceConfigId,
+    startAt: 0,
+    ...(queue.length > 0 ? { queue } : {}),
+  }, "Unable to start queued data sync");
 }
 
 function dashboardDepartmentsForSource(sourceKey: string): string[] {
@@ -546,9 +576,13 @@ async function refreshDepartmentSnapshots(sourceKey: string, runId: string): Pro
       // Default row only. The full branch/org/month pass is longer than the
       // 8s PostgREST timeout and would roll back the default with it. pg_cron
       // builds the rest under a 15 minute statement timeout.
-      const { data, error } = await getServiceClient().schema("data").rpc(
-        "refresh_department_dashboard_snapshot_default",
-        { p_department: department, p_sync_run_id: runId },
+      const { data, error } = await retryOnceOnTimeout(
+        () =>
+          getServiceClient().schema("data").rpc(
+            "refresh_department_dashboard_snapshot_default",
+            { p_department: department, p_sync_run_id: runId },
+          ),
+        (result) => Boolean(result.error && isStatementTimeout(result.error)),
       );
       const durationMs = Date.now() - started;
       if (error) {
@@ -625,6 +659,12 @@ Deno.serve(async (req) => {
     );
   }
 
+  const parsedQueue = parseQueue(body.queue);
+  if (!parsedQueue.ok) {
+    return jsonResponseWithCors({ error: parsedQueue.error }, 400);
+  }
+  const queue = parsedQueue.queue;
+
   const chunkStartAt = parseNonNegativeInteger(body.startAt) ?? 0;
   const chunkMaxRowsPerRun = parseNonNegativeInteger(body.maxRowsPerRun) ??
     env.QLIK_MAX_ROWS_PER_RUN;
@@ -670,6 +710,11 @@ Deno.serve(async (req) => {
   } catch (err) {
     return jsonResponseWithCors({ error: getErrorMessage(err) }, 500);
   }
+
+  const queueHandoff = createQueueHandoff({
+    postNext: startQueuedSource,
+    log,
+  });
 
   let qix: QixClient | null = null;
 
@@ -856,6 +901,7 @@ Deno.serve(async (req) => {
         runId,
         nextStartAt,
         maxRowsPerRun: chunkMaxRowsPerRun,
+        queue,
       }).catch(async (err) => {
         errorMessage = clipErrorMessage(getErrorMessage(err));
         status = "failed";
@@ -872,6 +918,13 @@ Deno.serve(async (req) => {
             message: errorMessage ?? "Data sync failed.",
           });
         }
+        await queueHandoff.handoffIfTerminal({
+          status: "failed",
+          queue,
+          runId,
+          fromSourceKey: source.source_key,
+          reason: "continue_run_failed",
+        });
       });
 
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
@@ -895,6 +948,16 @@ Deno.serve(async (req) => {
           await refresh;
         }
       }
+    }
+
+    if (!shouldContinue) {
+      await queueHandoff.handoffIfTerminal({
+        status,
+        queue,
+        runId,
+        fromSourceKey: source.source_key,
+        reason: status === "partial" ? "partial" : "success",
+      });
     }
 
     log("info", "data-sync completed", {
@@ -976,6 +1039,14 @@ Deno.serve(async (req) => {
         error: getErrorMessage(updateErr),
       });
     }
+
+    await queueHandoff.handoffIfTerminal({
+      status: "failed",
+      queue,
+      runId,
+      fromSourceKey: source.source_key,
+      reason: "outer_catch",
+    });
 
     log("error", "data-sync failed", {
       runId,
