@@ -431,12 +431,23 @@ interface EmployeeProfileViewRow {
   raw_payload: Record<string, unknown> | null
 }
 
+interface EmployeeDirectoryPayloadFields {
+  user_id?: string | null
+  job_title?: string | null
+  email?: string | null
+  mobile_phone?: string | null
+  division_id?: string | null
+  division_name?: string | null
+  branch_name?: string | null
+  branch_id?: string | null
+}
+
 interface EmployeeDirectoryResultViewRow {
   user_id: string | null
   user_name: string | null
   user_email: string | null
   default_role: string | null
-  raw_payload: Record<string, unknown> | null
+  employee_directory_payload_fields: EmployeeDirectoryPayloadFields | null
   context_division_id: string | null
   context_division_name: string | null
   context_branch_id: string | null
@@ -1783,26 +1794,52 @@ export async function fetchPointsSpecialistsSummary({
   }
 }
 
+const EMPLOYEE_DIRECTORY_PAGE_SIZE = 1000
+const EMPLOYEE_DIRECTORY_SELECT =
+  "user_id,user_name,user_email,default_role,context_division_id,context_division_name,context_branch_id,context_branch_name,employee_directory_payload_fields"
+
+function directoryPayloadText(
+  payload: EmployeeDirectoryPayloadFields | null,
+  key: keyof EmployeeDirectoryPayloadFields
+) {
+  const value = payload?.[key]
+  if (typeof value !== "string") {
+    return null
+  }
+  const trimmed = value.trim()
+  return trimmed || null
+}
+
 export async function fetchEmployeeDirectoryRows(): Promise<
   EmployeeDirectoryRow[]
 > {
   const supabase = await createSupabaseServerClient()
-  const { data, error } = await supabase
-    .schema("data")
-    .from("employee_directory_rows")
-    .select(
-      "user_id,user_name,user_email,default_role,raw_payload,context_division_id,context_division_name,context_branch_id,context_branch_name"
-    )
+  const rows: EmployeeDirectoryResultViewRow[] = []
+  let from = 0
 
-  if (error) {
-    throw new Error(error.message)
+  while (true) {
+    const { data, error } = await supabase
+      .schema("data")
+      .from("employee_directory_rows")
+      .select(EMPLOYEE_DIRECTORY_SELECT)
+      .order("user_id", { ascending: true })
+      .range(from, from + EMPLOYEE_DIRECTORY_PAGE_SIZE - 1)
+
+    if (error) {
+      throw new Error(error.message)
+    }
+
+    const page = (data ?? []) as EmployeeDirectoryResultViewRow[]
+    rows.push(...page)
+    if (page.length < EMPLOYEE_DIRECTORY_PAGE_SIZE) {
+      break
+    }
+    from += EMPLOYEE_DIRECTORY_PAGE_SIZE
   }
-
-  const rows = (data ?? []) as EmployeeDirectoryResultViewRow[]
 
   return rows
     .map((row) => {
-      const payload = row.raw_payload
+      const payload = row.employee_directory_payload_fields
       const fallbackDivision =
         row.context_division_name?.trim() ||
         (row.context_division_id ? `Division ${row.context_division_id}` : null)
@@ -1811,7 +1848,7 @@ export async function fetchEmployeeDirectoryRows(): Promise<
         (row.context_branch_id ? `Branch ${row.context_branch_id}` : null)
       const fallbackId =
         row.user_id?.trim() ||
-        getPayloadTextValue(payload, ["User ID", "user_id"]) ||
+        directoryPayloadText(payload, "user_id") ||
         row.user_email?.trim() ||
         "unknown-employee"
 
@@ -1820,61 +1857,19 @@ export async function fetchEmployeeDirectoryRows(): Promise<
         employee: row.user_name?.trim() || `Employee ${fallbackId}`,
         jobTitle:
           row.default_role?.trim() ||
-          getPayloadTextValue(payload, [
-            "Job Title",
-            "Title",
-            "Position",
-            "job_title",
-            "title",
-            "position",
-          ]),
+          directoryPayloadText(payload, "job_title"),
         workEmail:
-          row.user_email?.trim() ||
-          getPayloadTextValue(payload, [
-            "Work Email",
-            "Email",
-            "User Email",
-            "work_email",
-            "email",
-            "user_email",
-          ]),
-        mobilePhone: getPayloadTextValue(payload, [
-          "Mobile Phone",
-          "Phone Number",
-          "Phone",
-          "Cell Phone",
-          "mobile_phone",
-          "phone_number",
-          "phone",
-        ]),
+          row.user_email?.trim() || directoryPayloadText(payload, "email"),
+        mobilePhone: directoryPayloadText(payload, "mobile_phone"),
         divisionId:
-          getPayloadTextValue(payload, [
-            "Division ID",
-            "division_id",
-            "DivisionId",
-          ]) ??
+          directoryPayloadText(payload, "division_id") ??
           row.context_division_id ??
           null,
         division:
-          getPayloadTextValue(payload, [
-            "Division",
-            "Division Name",
-            "division",
-            "division_name",
-          ]) ?? fallbackDivision,
-        branch:
-          getPayloadTextValue(payload, [
-            "Branch",
-            "Branch Name",
-            "branch",
-            "branch_name",
-          ]) ?? fallbackBranch,
+          directoryPayloadText(payload, "division_name") ?? fallbackDivision,
+        branch: directoryPayloadText(payload, "branch_name") ?? fallbackBranch,
         branchId:
-          getPayloadTextValue(payload, [
-            "Branch ID",
-            "branch_id",
-            "BranchId",
-          ]) ??
+          directoryPayloadText(payload, "branch_id") ??
           row.context_branch_id ??
           null,
       }
