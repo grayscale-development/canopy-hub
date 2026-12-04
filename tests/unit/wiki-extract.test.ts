@@ -309,6 +309,19 @@ describe("extractWikiDocumentText", () => {
     expect(fallback.markdown).toContain("## Down payment assistance")
   })
 
+  it("extracts searchable text from the password-reset PDF", async () => {
+    const text = await extractWikiDocumentText(
+      new File(
+        [await readFile("tests/fixtures/wiki-samples/it-password-reset-doc.pdf")],
+        "it-password-reset-doc.pdf",
+        { type: "application/pdf" }
+      )
+    )
+    expect(text.length).toBeGreaterThanOrEqual(400)
+    expect(text).toContain("Password Reset")
+    expect(text).toContain("When to use this guide")
+  })
+
   it("extracts DOCX, plain text, and Markdown files", async () => {
     await expect(extractWikiDocumentText(createDocxFile())).resolves.toContain(
       "DOCX extraction works"

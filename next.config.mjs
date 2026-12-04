@@ -26,6 +26,13 @@ const nextConfig = {
   // bundling it makes Turbopack emit a CJS require() that throws
   // ERR_REQUIRE_ESM on the Node 24 server runtime.
   serverExternalPackages: ["pdf-parse", "jsdom"],
+  // The preview self-test reads this PDF from disk inside the serverless
+  // function. The file tracer does not follow that runtime path on its own.
+  outputFileTracingIncludes: {
+    "/api/wiki/extract/selftest": [
+      "./tests/fixtures/wiki-samples/it-password-reset-doc.pdf",
+    ],
+  },
   turbopack: {
     root: __dirname,
   },

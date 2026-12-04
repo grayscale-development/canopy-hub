@@ -13,5 +13,10 @@ describe("Next configuration", () => {
     expect(nextConfig.serverExternalPackages).toEqual(
       expect.arrayContaining(["pdf-parse", "jsdom"])
     )
+    expect(nextConfig.outputFileTracingIncludes).toMatchObject({
+      "/api/wiki/extract/selftest": [
+        "./tests/fixtures/wiki-samples/it-password-reset-doc.pdf",
+      ],
+    })
   })
 })

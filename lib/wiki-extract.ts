@@ -1,6 +1,23 @@
 import "server-only"
 
 import { createTranscriptionWithOpenAI } from "@/lib/ai/provider"
+import { DOMMatrix as PdfDomMatrix } from "./pdf-dom-matrix.cjs"
+
+// pdfjs-dist evaluates `new DOMMatrix()` while pdf-parse loads. The native
+// canvas package that normally installs that global is not in the Vercel
+// function trace. Text extraction only needs the matrix type.
+if (typeof globalThis.DOMMatrix === "undefined") {
+  globalThis.DOMMatrix = PdfDomMatrix as unknown as typeof globalThis.DOMMatrix
+}
+
+export function clipWikiExtractError(error: unknown) {
+  const raw =
+    error instanceof Error && error.message
+      ? error.message
+      : "PDF text extraction failed."
+  const message = raw.replace(/\s+/g, " ").trim().slice(0, 300)
+  return message || "PDF text extraction failed."
+}
 
 const PDF_PAGE_MARKER = /^[-–—\s]*\d+\s+(?:of|\/)\s+\d+[-–—\s]*$/i
 

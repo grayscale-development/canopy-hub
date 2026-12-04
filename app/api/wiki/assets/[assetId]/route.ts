@@ -6,6 +6,7 @@ import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
+  clipWikiExtractError,
   extractWikiDocumentText,
   extractWikiVideoText,
 } from "@/lib/wiki-extract"
@@ -253,27 +254,32 @@ export async function POST(
     }
 
     let extractedText = ""
+    let extractError: string | null | undefined
     try {
       const file = new File([fileData], asset.file_name, {
         type: asset.mime_type || "application/octet-stream",
       })
-      extractedText =
-        action === "extract"
-          ? await extractWikiDocumentText(file)
-          : await extractWikiVideoText(file)
+      if (action === "extract") {
+        extractedText = await extractWikiDocumentText(file)
+        extractError = null
+      } else {
+        extractedText = await extractWikiVideoText(file)
+      }
     } catch (error) {
       const message =
-        error instanceof Error
-          ? error.message
-          : action === "extract"
-            ? "Unable to extract document text."
+        action === "extract"
+          ? clipWikiExtractError(error)
+          : error instanceof Error
+            ? error.message
             : "Unable to transcribe video."
 
       if (action === "transcribe") {
         return NextResponse.json({ error: message }, { status: 400 })
       }
 
-      console.error("Wiki document extraction failed", error)
+      extractedText = ""
+      extractError = message
+      console.error("Wiki document extraction failed", message)
     }
 
     const { data: updatedAsset, error: updateError } = await supabase
@@ -292,10 +298,24 @@ export async function POST(
       return NextResponse.json({ error: updateError.message }, { status: 400 })
     }
 
+    const nodes = await fetchWikiNodes(supabase)
+    const pageNode = nodes.find((item) => item.id === updatedAsset.node_id)
+    if (pageNode) {
+      await indexWikiAsset({
+        supabase: adminSupabase,
+        asset: updatedAsset as WikiAssetRow,
+        pageTitle: pageNode.title,
+        pagePath: buildNumericWikiPath(nodes, pageNode),
+        isPagePublished: isPublishedWikiBranch(nodes, pageNode),
+        extractError,
+      })
+    }
+
     return NextResponse.json({
       ok: true,
       asset: updatedAsset,
       extractedText,
+      extractError: extractError ?? null,
     })
   }
 
