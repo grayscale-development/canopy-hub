@@ -170,31 +170,59 @@ The `idx_raw_*` copies stay. Nothing in app or SQL code should reference the dro
 
 The same file creates the watchdog cron. Additive otherwise. No vacuum, reindex, or truncate.
 
-## Timing (worst case vs 07:00 snapshot)
+### Event list
 
-Hosted `data-sync` wall clock is 150 s per invocation. Snapshot crons fire at 14:00 and 15:00 UTC (07:00 and 08:00 Phoenix) and take up to 15 minutes each.
+`data.get_department_dashboard_events` stays the RPC: same arguments, `security invoker`, `search_path = ''`, execute granted to `authenticated` and `service_role`, revoked from `public` and `anon`.
 
-Steady state, after hashes ignore payload/day-count churn, most rows skip:
+The body moves to `app_private.get_department_dashboard_events`, `security definer`, `search_path = ''`. The permission check is the same: `service_role`, or `app_private.user_has_permission_code(auth.uid(), 'department-dashboard.events.view')`. Anyone else gets the empty page (`total` 0, `limit` 0, `offset` 0, `rows` []). Output is otherwise unchanged. Execute on the `app_private` function is revoked from `public` and `anon` and granted to `authenticated` and `service_role`.
 
-| Source | Rows (measured or estimated) | Continuations at 1,000 | Seconds if 12 s each |
+The invoker read was slow because RLS policy `report_read_authenticated` (`auth.uid() is not null`) applied to `raw.*`. Under RLS, `nullif(btrim(...))` is not leakproof, so the lookup against `raw.production_data` could not use `idx_raw_production_data_loan_number_branch`. Each of the 100 page rows seq-scanned `production_data` (about 1.75M buffers). Measured 4 Dec 2026 as an authenticated user with `department-dashboard.events.view`: 15.8 s underwriting, 11.5 s processing, cut off by the 8 s authenticator timeout, so the page took 8.2 s. The same call as table owner is 150–286 ms. The definer runs as the function owner, who owns the tables, so that index is used.
+
+`supabase/migrations/202612040002_department_events_definer.sql` is `create or replace` and idempotent.
+
+### Snapshot refresh alert
+
+`refresh_slow` fires when a department snapshot refresh takes more than 600 s (was 120 s). A full underwriting variant build measures 156–169 s, so the 120 s bar alerted every morning. Page loads and snapshot reads stay at 3 s. `refresh_failed` is unchanged. The same migration replaces `app_private.refresh_department_dashboard_snapshots`. The edge log uses the same 600 s bar.
+
+### Hand-off skip
+
+On a terminal hand-off, skip any queued source that already has a `raw.sync_runs` row with `started_at` on the current `America/Denver` date and status `running` or `success`. Post the next id that is not in that set, with the rest of the queue after the same filter. `failed`, `partial`, and a row from a previous Denver date are not skipped. If nothing remains, log and do not post. A lookup error is logged and does not change the current run.
+
+### Watchdog chain
+
+Before the watchdog dispatches, if any `raw.sync_runs` row has status `running` and `started_at` within the last 30 minutes, do nothing and log `chain alive`. Otherwise dispatch the missing sources as before: skip today’s `running` and `success`, retry `failed`, `partial`, and missing, one chain.
+
+## Timing (measured 4 Dec 2026, one source at a time)
+
+Hosted `data-sync` wall clock is 150 s per invocation. Snapshot crons fire at 14:00 and 15:00 UTC (07:00 and 08:00 Phoenix).
+
+First full rewrite under the stable hash:
+
+| Source | Rows | Duration |
+| --- | --- | --- |
+| `production_data` | 40,656 | 181 s |
+| `underwriting_events` | 41,876 | 125 s |
+| `specialist_points_old` | 8,833 | 49 s |
+
+Steady state, no source changes:
+
+| Source | Rows | Duration | Notes |
 | --- | --- | --- | --- |
-| `production_data` | 63,928 measured | 64 | 13 min |
-| `processing_events` | 18,715 measured | 19 | 4 min |
-| `underwriting_events` | 44,631 measured | 45 | 9 min |
-| `file_quality_data` + both specialist feeds | ~110k estimated | ~110 | 22 min |
-| Light six, parallel at 06:00 | small | 1 each | overlap with first heavy |
+| `processing_events` | 17,441 | 32 s | 17,430 skipped |
+| `production_data` | 40,656 | 73 s | all 40,656 skipped |
+| `underwriting_events` | 41,876 | 45 s | all 41,876 skipped |
 
-Heavy chain ≈ 48 minutes. Winter start 06:00 Phoenix → ~06:48. Watchdog at 06:45 may see the last heavies still `running` and will leave those alone. 07:00 snapshot should see production, processing, and underwriting already terminal. 08:00 is the fallback.
-
-First full rewrite (every row updates) is slower: ~50 s per continuation if disk is healthy, ~3 hours if it is not. That pass is from the snapshot hash change, not this work. Retries exist so that pass can finish instead of dying at 3,000 rows. The 08:00 snapshot still runs.
+The steady-state heavy chain is single-digit minutes and finishes well before 07:00. The 06:45 watchdog sees those sources already `success`, or a chain that is still `running`, and does not start a second one.
 
 Summer: 06:00 Denver is 05:00 Phoenix, so the chain has an extra hour before 07:00 Phoenix.
 
 ## Rollback
 
-1. Redeploy the previous `data-sync` and `data-sync-dispatch`. Manual and 06:00 dispatch return to starting every source up to `DISPATCH_CONCURRENCY`; `queue` in a body is ignored by the old function.
+1. Redeploy the previous `data-sync` and `data-sync-dispatch`. Manual and 06:00 dispatch return to starting every source up to `DISPATCH_CONCURRENCY`; `queue` in a body is ignored by the old function. The hand-off skip and the `chain alive` hold leave with those functions.
 2. `select cron.unschedule(jobid) from cron.job where jobname = 'data_sync_dispatch_watchdog_0645_phoenix';`
 3. Do not recreate the dropped duplicate indexes. They are unused copies.
+4. Event list: `drop function if exists app_private.get_department_dashboard_events(text, text, date, date, text, text, integer, integer, date);` and restore `data.get_department_dashboard_events` from `202612030001_department_dashboard_snapshots.sql` (the security invoker body). The page becomes slow again. No rows are deleted.
+5. `refresh_slow`: restore `app_private.refresh_department_dashboard_snapshots` from that same migration if the 10 minute bar should go back to 2 minutes. Leaving 600 s only alerts less often.
 
 ## Tests
 
@@ -204,8 +232,12 @@ Deno tests (`pnpm test:functions`), helpers in `supabase/functions/_shared` so `
 - Heavy/light partition; unknown key is heavy; heavy order is production, processing, underwriting, then alpha.
 - Dispatch plan: lights concurrent with empty queue; only first heavy carries the rest; initial POST failure advances the chain.
 - Watchdog: skip `running` and `success` today (Denver date); retry `failed` / `partial` / missing; remaining sources one chain in watchdog order.
+- Watchdog hold: a `running` row started within the last 30 minutes returns hold and does not dispatch. `success` in that window does not hold. A `running` row older than 30 minutes does not hold, and that source is still skipped for the day.
 - Hand-off on success, partial, `continueRun` failure, and outer catch; exactly once even if invoked twice; empty queue does nothing; thrown POST does not propagate.
+- Hand-off skip: a queued id with `running` or `success` on the current Denver date is removed; `failed`, `partial`, and the previous Denver date are posted. If every queued id is skipped, nothing is posted. A lookup error is logged and does not throw.
+- Event list SQL: a permitted user gets rows; an authenticated user without `department-dashboard.events.view` gets the empty page, including a direct `app_private` call; `anon` cannot execute. Default, branch, org, month, week, and event filters match the previous function for processing and underwriting.
+- `refresh_slow` SQL body uses 600000 ms, not 120000 or 3000. The edge helper is quiet at 169000 ms and at 600000 ms, and alerts at 600001 ms.
 - Retry: timeout / 429 / 5xx / network retry with injectable sleep (1, 3, 7 ± jitter); constraint / 400 not retried.
 - Second timeout splits; halves run; pieces under 10 fail; split does not apply to 429.
 
-Throwaway Postgres (port 55433, `public.ecr.aws/supabase/postgres:17.6.1.167` when available): apply all migrations, apply `202612040001_sync_serialize.sql` a second time, assert the watchdog job exists and the 06:00 job still exists, then remove the container. Never `canopy-hub-sync`.
+Throwaway Postgres (port 55433, `public.ecr.aws/supabase/postgres:17.6.1.167` when available): apply all migrations, apply `202612040002_department_events_definer.sql` a second time, then remove the container. Never `canopy-hub-sync`. On that database, time `data.get_department_dashboard_events` as `authenticated` with `department-dashboard.events.view` (`set local role` and `request.jwt.claims`) before and after the definer migration, 10 runs each, on about 64k `production_data` rows, 45k underwriting events, and 19k processing events.

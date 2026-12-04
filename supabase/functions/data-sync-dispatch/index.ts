@@ -9,7 +9,8 @@ import {
   nextAfterFailedStart,
   parseDispatchMode,
   planMorningDispatch,
-  planWatchdogDispatch,
+  planWatchdogOrHold,
+  SYNC_RUN_LOOKBACK_MS,
   type DispatchPlan,
   type PlannedStart,
 } from "../_shared/sync-dispatch.ts";
@@ -131,7 +132,7 @@ Deno.serve(async (req) => {
     const { data: runRows, error: runError } = await getRawClient()
       .from("sync_runs")
       .select("source_config_id,status,started_at")
-      .gte("started_at", new Date(now.getTime() - 36 * 3600 * 1000).toISOString());
+      .gte("started_at", new Date(now.getTime() - SYNC_RUN_LOOKBACK_MS).toISOString());
 
     if (runError) {
       return jsonResponse(
@@ -140,7 +141,20 @@ Deno.serve(async (req) => {
       );
     }
 
-    plan = planWatchdogDispatch(sourceConfigs, runRows ?? [], now);
+    const decision = planWatchdogOrHold(sourceConfigs, runRows ?? [], now);
+    if (decision.hold) {
+      log("info", "chain alive", {
+        mode: "watchdog",
+        totalFound: sourceConfigs.length,
+      });
+      return jsonResponse({
+        mode: "watchdog",
+        totalConfigsFound: sourceConfigs.length,
+        totalDispatched: 0,
+        dispatchFailures: [],
+      });
+    }
+    plan = decision.plan;
   } else {
     plan = planMorningDispatch(sourceConfigs);
   }

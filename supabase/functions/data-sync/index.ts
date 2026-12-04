@@ -27,6 +27,7 @@ import {
 import { jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
 import { createQueueHandoff } from "../_shared/sync-handoff.ts";
+import { SYNC_RUN_LOOKBACK_MS, type SyncRunToday } from "../_shared/sync-dispatch.ts";
 import { parseQueue } from "../_shared/sync-queue.ts";
 import {
   isStatementTimeout,
@@ -521,6 +522,18 @@ async function continueRun(input: {
   }, "Unable to continue data sync");
 }
 
+async function loadRunsForQueueHandoff(): Promise<SyncRunToday[]> {
+  const since = new Date(Date.now() - SYNC_RUN_LOOKBACK_MS).toISOString();
+  const { data, error } = await getRawClient()
+    .from("sync_runs")
+    .select("source_config_id,status,started_at")
+    .gte("started_at", since);
+  if (error) {
+    throw new Error(error.message);
+  }
+  return (data ?? []) as SyncRunToday[];
+}
+
 async function startQueuedSource(sourceConfigId: string, queue: string[]): Promise<void> {
   await postInternalDataSync({
     sourceConfigId,
@@ -714,6 +727,7 @@ Deno.serve(async (req) => {
   const queueHandoff = createQueueHandoff({
     postNext: startQueuedSource,
     log,
+    runsToday: loadRunsForQueueHandoff,
   });
 
   let qix: QixClient | null = null;

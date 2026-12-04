@@ -58,11 +58,13 @@ export function runIsOnDenverDate(startedAt: string, denverDate: string): boolea
   return calendarDateInZone(started, "America/Denver") === denverDate;
 }
 
-export function sourcesNeedingWatchdog<T extends SyncSource>(
-  sources: T[],
+export const SYNC_RUN_LOOKBACK_MS = 36 * 60 * 60 * 1000;
+export const WATCHDOG_CHAIN_ALIVE_MS = 30 * 60 * 1000;
+
+export function sourceIdsRunningOrSucceededToday(
   runsToday: SyncRunToday[],
   now: Date = new Date(),
-): T[] {
+): Set<string> {
   const denverDate = calendarDateInZone(now, "America/Denver");
   const skip = new Set<string>();
   for (const run of runsToday) {
@@ -71,7 +73,49 @@ export function sourcesNeedingWatchdog<T extends SyncSource>(
     if (!runIsOnDenverDate(run.started_at, denverDate)) continue;
     skip.add(run.source_config_id);
   }
+  return skip;
+}
+
+export function sourcesNeedingWatchdog<T extends SyncSource>(
+  sources: T[],
+  runsToday: SyncRunToday[],
+  now: Date = new Date(),
+): T[] {
+  const skip = sourceIdsRunningOrSucceededToday(runsToday, now);
   return sources.filter((source) => !skip.has(source.id));
+}
+
+export function queueSkippingFinishedToday(
+  queue: string[],
+  runsToday: SyncRunToday[],
+  now: Date = new Date(),
+): string[] {
+  const skip = sourceIdsRunningOrSucceededToday(runsToday, now);
+  return queue.filter((id) => !skip.has(id));
+}
+
+export function watchdogChainIsAlive(
+  runs: SyncRunToday[],
+  now: Date = new Date(),
+): boolean {
+  const earliest = now.getTime() - WATCHDOG_CHAIN_ALIVE_MS;
+  const latest = now.getTime();
+  return runs.some((run) => {
+    if (run.status !== "running") return false;
+    const started = new Date(run.started_at).getTime();
+    return !Number.isNaN(started) && started >= earliest && started <= latest;
+  });
+}
+
+export function planWatchdogOrHold<T extends SyncSource>(
+  sources: T[],
+  runsToday: SyncRunToday[],
+  now: Date = new Date(),
+): { hold: true } | { hold: false; plan: DispatchPlan<T> } {
+  if (watchdogChainIsAlive(runsToday, now)) {
+    return { hold: true };
+  }
+  return { hold: false, plan: planWatchdogDispatch(sources, runsToday, now) };
 }
 
 function asChainedStart<T extends SyncSource>(sources: T[]): PlannedStart<T> | null {

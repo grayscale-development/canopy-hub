@@ -3,7 +3,10 @@ import {
   parseDispatchMode,
   planMorningDispatch,
   planWatchdogDispatch,
+  planWatchdogOrHold,
+  queueSkippingFinishedToday,
   sourcesNeedingWatchdog,
+  watchdogChainIsAlive,
 } from "./sync-dispatch.ts";
 
 function assertEquals(actual: unknown, expected: unknown) {
@@ -113,6 +116,87 @@ Deno.test("initial POST failure advances to the next queued heavy source", () =>
   const next = nextAfterFailedStart(plan.chained!, byId);
   assertEquals(next?.source.source_key, "processing_events");
   assertEquals(next?.queue, [UW, FILE]);
+});
+
+Deno.test("watchdog holds while any run is still going", () => {
+  const now = new Date("2026-12-04T13:45:00.000Z");
+  assertEquals(watchdogChainIsAlive([
+    {
+      source_config_id: PROD,
+      status: "running",
+      started_at: "2026-12-04T13:15:00.000Z",
+    },
+  ], now), true);
+  assertEquals(watchdogChainIsAlive([
+    {
+      source_config_id: PROD,
+      status: "success",
+      started_at: "2026-12-04T13:40:00.000Z",
+    },
+  ], now), false);
+  assertEquals(watchdogChainIsAlive([
+    {
+      source_config_id: PROD,
+      status: "running",
+      started_at: "2026-12-04T13:14:59.000Z",
+    },
+  ], now), false);
+
+  const held = planWatchdogOrHold(sources, [
+    {
+      source_config_id: PROD,
+      status: "running",
+      started_at: "2026-12-04T13:20:00.000Z",
+    },
+  ], now);
+  assertEquals(held.hold, true);
+
+  const stale = planWatchdogOrHold(sources, [
+    {
+      source_config_id: PROD,
+      status: "running",
+      started_at: "2026-12-04T13:10:00.000Z",
+    },
+  ], now);
+  assertEquals(stale.hold, false);
+  if (stale.hold) return;
+  assertEquals(stale.plan.chained?.source.source_key, "processing_events");
+});
+
+Deno.test("queue skip drops today's running and success ids only", () => {
+  const now = new Date("2026-12-04T13:45:00.000Z");
+  const queue = queueSkippingFinishedToday(
+    [PROD, PROC, UW, FILE, BRANCH],
+    [
+      {
+        source_config_id: PROD,
+        status: "success",
+        started_at: "2026-12-04T13:02:00.000Z",
+      },
+      {
+        source_config_id: PROC,
+        status: "running",
+        started_at: "2026-12-04T13:20:00.000Z",
+      },
+      {
+        source_config_id: UW,
+        status: "failed",
+        started_at: "2026-12-04T13:05:00.000Z",
+      },
+      {
+        source_config_id: FILE,
+        status: "partial",
+        started_at: "2026-12-04T13:06:00.000Z",
+      },
+      {
+        source_config_id: BRANCH,
+        status: "success",
+        started_at: "2026-12-04T06:59:59.000Z",
+      },
+    ],
+    now,
+  );
+  assertEquals(queue, [UW, FILE, BRANCH]);
 });
 
 Deno.test("watchdog plan is empty when every source already succeeded", () => {

@@ -8,6 +8,7 @@ function assertEquals(actual: unknown, expected: unknown) {
 
 Deno.test("refresh alerts wait past a normal morning refresh", () => {
   assertEquals(isRefreshSlow(5_800), false);
-  assertEquals(isRefreshSlow(120_000), false);
-  assertEquals(isRefreshSlow(120_001), true);
+  assertEquals(isRefreshSlow(169_000), false);
+  assertEquals(isRefreshSlow(600_000), false);
+  assertEquals(isRefreshSlow(600_001), true);
 });

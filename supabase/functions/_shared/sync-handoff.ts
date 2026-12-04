@@ -1,3 +1,8 @@
+import {
+  queueSkippingFinishedToday,
+  type SyncRunToday,
+} from "./sync-dispatch.ts";
+
 export type LogFn = (
   level: "info" | "warn" | "error",
   message: string,
@@ -23,7 +28,12 @@ export interface HandoffInput {
   reason: "success" | "partial" | "continue_run_failed" | "outer_catch";
 }
 
-export function createQueueHandoff(deps: { postNext: PostNextFn; log: LogFn }) {
+export function createQueueHandoff(deps: {
+  postNext: PostNextFn;
+  log: LogFn;
+  runsToday?: () => Promise<SyncRunToday[]>;
+  now?: () => Date;
+}) {
   let handedOff = false;
 
   const handoffIfTerminal = async (input: HandoffInput): Promise<void> => {
@@ -32,9 +42,27 @@ export function createQueueHandoff(deps: { postNext: PostNextFn; log: LogFn }) {
     if (!input.queue.length) return;
     handedOff = true;
 
-    const [nextSourceConfigId, ...rest] = input.queue;
+    let queue = input.queue;
+    let nextSourceConfigId = queue[0] ?? "";
     try {
-      await deps.postNext(nextSourceConfigId, rest);
+      if (deps.runsToday) {
+        const runs = await deps.runsToday();
+        queue = queueSkippingFinishedToday(queue, runs, deps.now?.() ?? new Date());
+      }
+      if (!queue.length) {
+        deps.log("info", "data-sync queue hand-off skipped finished sources", {
+          runId: input.runId,
+          fromSourceKey: input.fromSourceKey,
+          nextSourceConfigId: null,
+          remainingQueueLength: 0,
+          reason: input.reason,
+          status: input.status,
+        });
+        return;
+      }
+      const [next, ...rest] = queue;
+      nextSourceConfigId = next;
+      await deps.postNext(next, rest);
       deps.log("info", "data-sync queued next source", {
         runId: input.runId,
         fromSourceKey: input.fromSourceKey,
@@ -49,7 +77,7 @@ export function createQueueHandoff(deps: { postNext: PostNextFn; log: LogFn }) {
         runId: input.runId,
         fromSourceKey: input.fromSourceKey,
         nextSourceConfigId,
-        remainingQueueLength: rest.length,
+        remainingQueueLength: Math.max(queue.length - 1, 0),
         reason: input.reason,
         error: message,
       });
