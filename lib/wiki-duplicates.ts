@@ -24,6 +24,14 @@ const MAX_CANDIDATE_CHARS = 2_000_000
 const CACHE_TTL_MS = 30_000
 const CACHE_SIZE = 50
 const PAGE_SIZE = 1000
+// Blocks are large. A 100-id .in() timed out in production during the morning
+// sync (4 Dec 2026). Keep each revision read small enough for that window.
+export const REVISION_READ_BATCH = 20
+
+export type DuplicateCorpus = {
+  nodes: WikiNodeRow[]
+  revisions: Map<string, unknown>
+}
 
 type Passage = {
   blockId: string
@@ -304,15 +312,44 @@ function cacheKey(
     .digest("hex")
 }
 
+export async function loadDuplicateCorpus(
+  supabase: SupabaseWikiClient,
+  job = false
+): Promise<DuplicateCorpus> {
+  const nodes = await visibleNodes(supabase, job)
+  const byId = new Map(nodes.map((node) => [node.id, node]))
+  const pages = nodes.filter(
+    (item) =>
+      item.type === "page" && item.current_revision_id && validPath(item, byId)
+  )
+  const revisions = new Map<string, unknown>()
+  const ids = pages.map((page) => page.current_revision_id!)
+  for (let start = 0; start < ids.length; start += REVISION_READ_BATCH) {
+    const { data, error } = await supabase
+      .from("wiki_page_revisions")
+      .select("id,node_id,blocks")
+      .in("id", ids.slice(start, start + REVISION_READ_BATCH))
+    if (error) throw new Error(error.message)
+    for (const revision of Array.isArray(data) ? data : []) {
+      if (byId.get(revision.node_id)?.current_revision_id === revision.id)
+        revisions.set(revision.node_id, revision.blocks)
+    }
+  }
+  return { nodes, revisions }
+}
+
 export async function detectWikiDuplicates(
   supabase: SupabaseWikiClient,
   userId: string,
   nodeId: string,
   selection?: string,
   includeDismissed = false,
-  job = false
+  job = false,
+  corpus?: DuplicateCorpus
 ): Promise<DuplicateResult | null> {
-  const nodes = await visibleNodes(supabase, job)
+  const loaded = corpus ?? (await loadDuplicateCorpus(supabase, job))
+  const nodes = loaded.nodes
+  const revisions = loaded.revisions
   const byId = new Map(nodes.map((node) => [node.id, node]))
   const node = byId.get(nodeId)
   if (
@@ -340,19 +377,6 @@ export async function detectWikiDuplicates(
     (item) =>
       item.type === "page" && item.current_revision_id && validPath(item, byId)
   )
-  const revisions = new Map<string, unknown>()
-  const ids = pages.map((page) => page.current_revision_id!)
-  for (let start = 0; start < ids.length; start += 100) {
-    const { data, error } = await supabase
-      .from("wiki_page_revisions")
-      .select("id,node_id,blocks")
-      .in("id", ids.slice(start, start + 100))
-    if (error) throw new Error(error.message)
-    for (const revision of data ?? []) {
-      if (byId.get(revision.node_id)?.current_revision_id === revision.id)
-        revisions.set(revision.node_id, revision.blocks)
-    }
-  }
   if (!revisions.has(nodeId)) return null
   const documentText = (blocks: unknown) =>
     normalizeDuplicateText(blockNoteToPlainText(blocks))

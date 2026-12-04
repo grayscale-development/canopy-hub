@@ -15,6 +15,7 @@ import {
   alertPageHash,
   buildAlertRecommendationPrompt,
   closedPairUnchanged,
+  RECOMMENDATION_TIMEOUT_MS,
   scanWikiAlerts,
 } from "@/lib/wiki-alert-scan"
 
@@ -243,11 +244,11 @@ describe("alerts scan", () => {
         summary: "Recommended replacing a duplicated passage",
       },
     ])
-    expect(stateWrites).toEqual([
-      {
-        last_page_updated_at: "2026-11-01T00:00:00Z",
-      },
-    ])
+    expect(stateWrites.at(-1)).toMatchObject({
+      last_page_updated_at: "2026-11-01T00:00:00Z",
+      run_started_at: null,
+    })
+    expect(stateWrites.at(-1)).not.toHaveProperty("last_success_at")
   })
 
   it("advances past an ineligible page while scanning other pages", async () => {
@@ -262,7 +263,9 @@ describe("alerts scan", () => {
       skippedCount: 1,
     })
     expect(alerts).toHaveLength(1)
-    expect(stateWrites[0].last_page_updated_at).toBe("2026-11-02T00:00:00Z")
+    expect(stateWrites.at(-1)?.last_page_updated_at).toBe(
+      "2026-11-02T00:00:00Z"
+    )
   })
 
   it("returns the work done if the state write fails without logging database details", async () => {
@@ -298,7 +301,10 @@ describe("alerts scan", () => {
     expect(result).toMatchObject({ written: 1, skippedCount: 1 })
     expect(alerts[0].other_page_id).toBe("d")
     expect(actionLogs).toHaveLength(1)
-    expect(stateWrites[0].last_page_updated_at).toBe("2026-11-01T00:00:00Z")
+    expect(stateWrites.at(-1)?.last_page_updated_at).toBe(
+      "2026-11-01T00:00:00Z"
+    )
+    expect(stateWrites.at(-1)).not.toHaveProperty("last_success_at")
   })
 
   it("logs an updated recommendation and keeps scan success if logging fails", async () => {
@@ -344,13 +350,12 @@ describe("alerts scan", () => {
     )
     const { client, alerts, stateWrites } = scanClient()
     await scanWikiAlerts(client)
-    expect(stateWrites).toEqual([
-      {
-        singleton: true,
-        last_success_at: expect.any(String),
-        last_page_updated_at: "2026-11-02T00:00:00Z",
-      },
-    ])
+    expect(stateWrites.at(-1)).toMatchObject({
+      last_success_at: expect.any(String),
+      last_page_updated_at: "2026-11-02T00:00:00Z",
+      cursor_page_id: null,
+      run_started_at: null,
+    })
     expect(alerts[0].recommendation).toMatchObject({
       summary:
         "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth, so the guidance stays consistent.",
@@ -364,7 +369,8 @@ describe("alerts scan", () => {
       expect.objectContaining({
         instructions: ALERT_RECOMMENDATION_INSTRUCTIONS,
         prompt_cache_key: "wiki-alert-recommendation",
-      })
+      }),
+      { timeoutMs: RECOMMENDATION_TIMEOUT_MS }
     )
     expect(
       vi.mocked(createChatResponseWithOpenAI).mock.calls[0][0].input
@@ -413,6 +419,34 @@ describe("alerts scan", () => {
       blockId: "block",
     })
   })
+
+  it("writes the fallback when the recommendation call does not finish", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
+      vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
+      vi.mocked(createChatResponseWithOpenAI).mockImplementation(
+        () => new Promise(() => {})
+      )
+      vi.mocked(detectWikiDuplicates).mockImplementation(
+        async (_client, _user, id) =>
+          id === "a" ? duplicate("rev-a") : duplicate("rev-b", [])
+      )
+      const { client, alerts } = scanClient()
+      const pending = scanWikiAlerts(client)
+      await vi.advanceTimersByTimeAsync(RECOMMENDATION_TIMEOUT_MS)
+      const result = await pending
+      expect(result).toMatchObject({ written: 1, skippedCount: 1 })
+      expect(alerts[0]?.recommendation).toMatchObject({
+        summary:
+          "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth.",
+        changeNote: "Consolidated duplicate with Canonical c",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("skips unchanged pages without detecting or writing alerts, but records success", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
     vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
@@ -453,7 +487,10 @@ describe("alerts scan", () => {
     expect(createChatResponseWithOpenAI).not.toHaveBeenCalled()
     expect(client.from).toHaveBeenCalledWith("wiki_alerts")
     expect(client.from).not.toHaveBeenCalledWith("ai_action_log")
-    expect(writes).toEqual([{ last_success_at: expect.any(String) }])
+    expect(writes.at(-1)).toMatchObject({
+      last_success_at: expect.any(String),
+      run_started_at: null,
+    })
   })
   it("keeps dismissed or applied pairs closed until either revision changes, in either order", () => {
     const a = alertPageHash("revision-a"),

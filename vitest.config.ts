@@ -30,6 +30,7 @@ export default defineConfig({
       ".next",
       ...(!isDbTestRun ? ["tests/db/**"] : []),
       "tests/e2e/**",
+      "tests/measure/**",
       "supabase/functions/**",
     ],
     coverage: {

@@ -42,7 +42,7 @@ A page-level error sets `hadFailure` and, even if the function survived, would r
 
 ### Time box
 
-`SCAN_TIME_BUDGET_MS` is 240000. The scan records `Date.now()` at the start of the pass work and does not start a new page detection or a new alert write once elapsed time reaches the budget. Work already started is allowed to finish. In-flight page detection is at most `SCAN_PAGE_CONCURRENCY` (4). A recommendation call is capped at `RECOMMENDATION_TIMEOUT_MS` (8000) and then uses the existing deterministic summary, the same as a provider error. That path does not fail the run.
+`SCAN_TIME_BUDGET_MS` is 240000. The scan records `Date.now()` at the start of the pass work and does not start a new page detection once elapsed time reaches the budget. In-flight detections finish (`SCAN_PAGE_CONCURRENCY` is 4). Alert writes for pages already detected may continue until the budget plus one recommendation timeout, so a detection pass that consumes the whole budget still persists a cursor. A recommendation call is capped at `RECOMMENDATION_TIMEOUT_MS` (8000) and then uses the existing deterministic summary, the same as a provider error. That path does not fail the run.
 
 240 seconds plus one 8 second recommendation, with a short state write after that, is inside 250 seconds and inside the 300 second platform limit.
 
@@ -187,7 +187,7 @@ Targets:
 | Run after success | Incremental. No page detection. Well under 250000 ms |
 | Time box unit test | Fake timers. Stops at the budget, second call resumes from the cursor, reprocessing a page does not insert a duplicate |
 
-Fixture: 130 non-archived pages, realistic block text, one current revision each. Injected latency is uniform in 150–400 ms per duplicate-detection database round trip and 1000–3000 ms per mocked OpenAI recommendation, with a fixed seed, chosen so the old loop projects past 300 seconds. About 50 pages carry an overlap so the old path issues recommendation calls. The new path is the real `scanWikiAlerts` against an in-memory client with the same delays. No call to OpenAI, Supabase cloud, or Vercel.
+Fixture: 130 non-archived pages, realistic block text, one current revision each. Fifty of those pages form overlap pairs, so the old path issues 50 recommendation calls. Injected latency is deterministic in 150–400 ms per duplicate-detection database round trip and 1000–3000 ms per mocked OpenAI recommendation, chosen so the old loop projects past 300 seconds. The new path is the real `scanWikiAlerts` and the real duplicate detector against an in-memory client with those delays. Embeddings are stubbed. No call to OpenAI, Supabase cloud, or Vercel.
 
 The latency measurement is not part of `pnpm test`. A separate Vitest file under `tests/measure/` is excluded from the default run. The fake-timer resume test is part of `pnpm test`.
 

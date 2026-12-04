@@ -1,10 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const state = vi.hoisted(() => ({ admin: vi.fn(), scan: vi.fn() }))
+const state = vi.hoisted(() => ({
+  admin: vi.fn(),
+  scan: vi.fn(),
+  alert: vi.fn(),
+}))
 vi.mock("@/lib/supabase/admin", () => ({
   createSupabaseAdminClient: state.admin,
 }))
-vi.mock("@/lib/wiki-alert-scan", () => ({ scanWikiAlerts: state.scan }))
+vi.mock("@/lib/wiki-alert-scan", () => ({
+  scanWikiAlerts: state.scan,
+  SCAN_CONTINUATION_CAP: 6,
+}))
+vi.mock("@/lib/hub-alerts", () => ({ recordHubAlert: state.alert }))
 import { GET, POST } from "@/app/api/wiki/alerts/scan/route"
 
 const request = (secret = "test-secret") =>
@@ -20,6 +28,7 @@ beforeEach(() => {
   vi.stubEnv("CANOPY_ALLOW_STAGING_ALERTS_JOB", "true")
   vi.stubEnv("CANOPY_ALERTS_SCAN_SECRET", "test-secret")
   state.admin.mockReset().mockReturnValue({})
+  state.alert.mockReset().mockResolvedValue(undefined)
   state.scan
     .mockReset()
     .mockResolvedValue({ skipped: true, reason: "unchanged" })
@@ -41,6 +50,7 @@ describe("alerts scan route gate", () => {
     expect((await POST(request())).status).toBe(403)
     expect(state.admin).not.toHaveBeenCalled()
     expect(state.scan).not.toHaveBeenCalled()
+    expect(state.alert).not.toHaveBeenCalled()
   })
   it("requires the configured secret before opening the database", async () => {
     expect((await POST(request("wrong"))).status).toBe(401)
@@ -86,6 +96,10 @@ describe("alerts scan route gate", () => {
     })
     expect(JSON.stringify(log.mock.calls)).not.toMatch(
       /private page body|private-token|test-secret/
+    )
+    expect(state.alert).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "alerts_scan_failed" }),
+      expect.anything()
     )
   })
 })
