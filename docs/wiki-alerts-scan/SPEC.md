@@ -48,7 +48,7 @@ A page-level error sets `hadFailure` and, even if the function survived, would r
 
 ### Cursor
 
-Pages are ordered by `(updated_at, id)` ascending. The cursor is the last page in the contiguous prefix that finished detection and alert writes for this invocation.
+Pages are ordered by code-unit comparison of `updated_at`, then `id`, ascending. That is the same order as the cursor predicate and as `(updated_at, id)` in PostgreSQL for these ISO timestamps. The cursor is the last page in the contiguous prefix that finished detection and alert writes for this invocation. Each candidate pair is charged to both page ids, so the cursor stays behind either endpoint until that pair has been through every write phase.
 
 `public.wiki_alert_scan_state` gains nullable columns (see Migration). On a partial return the scan writes:
 
@@ -65,19 +65,19 @@ The next invocation sees `pass_started_at` and reads pages strictly after the cu
 - No failure in the pass: set `last_success_at`, set `last_page_updated_at` to `pass_max_updated_at`, clear the cursor and the pass columns.
 - Any failure in the pass: leave `last_success_at` and `last_page_updated_at` as they were, clear the cursor and the pass columns. The next run walks the same set again. Alert writes are idempotent, so a repeated page updates the open row instead of inserting another.
 
-`run_started_at` is set at the start of an invocation and cleared on every successful state save, including the unchanged fast path and a partial cursor save. If a new invocation finds `run_started_at` older than `SCAN_STALE_RUN_MS` (360000, longer than `maxDuration`), the previous invocation was killed before it saved. The scan inserts one `alerts_scan_failed` hub alert and continues. If `run_started_at` is newer than that, another invocation is in progress and this one returns `{ skipped: true, reason: "in_progress" }` without writing.
+The scan claims the run with one conditional write before it does other work. If the state row is missing it inserts `run_started_at`. If the row exists it updates `run_started_at` only when the current value is null, older than `SCAN_STALE_RUN_MS` (360000, longer than `maxDuration`), or more than 360000 ms in the future. Zero rows means another invocation holds the lease: this one returns `{ skipped: true, reason: "in_progress" }` and does not write. A timestamp a few minutes in the future still counts as held, so clock skew does not start a second runner. Winning a claim whose previous marker was stale (unparseable, at least 360000 ms old, or at least 360000 ms ahead) inserts one `alerts_scan_failed` hub alert. A killed invocation is not released explicitly. The marker stays until it is stale, which is longer than `maxDuration`, and the next claim takes over. The winner clears `run_started_at` on every successful state save, including the unchanged fast path and a partial cursor save. A thrown error clears it only when this invocation won the claim.
 
-A caught error in the route, or a state save that returns `stateSaved: false`, also inserts `alerts_scan_failed`. The scan tries to clear `run_started_at` before rethrowing so a saved cursor is not discarded.
+A caught error in the route, or a state save that returns `stateSaved: false`, also inserts `alerts_scan_failed`. The settings action still takes `acquire_wiki_alert_manual_scan` before calling the scan. If the scan lease returns `in_progress`, the action uses the existing "already running" error. If the scan returns `resume: true`, the action reports partial, and the card says the check did not finish and will continue on the next run. An open pass keeps its `pass_full` value.
 
 ### Revision reads and concurrency
 
-Once per invocation the scan loads the duplicate corpus: visible nodes, then `wiki_page_revisions` blocks with one `.in()` per batch of `REVISION_READ_BATCH` (20) ids. 20 keeps the PostgREST URL and the statement smaller than the batch of 100 that timed out on 4 Dec. `detectWikiDuplicates` accepts that corpus and does not query revisions again for those pages. Page detection runs with concurrency 4. If the corpus load throws or returns no blocks, the scan falls back to today's per-page `detectWikiDuplicates` call so a bad prefetch cannot blank the run.
+Once per invocation the scan loads the duplicate corpus with `job` true: visible nodes, then `wiki_page_revisions` blocks with one `.in()` per batch of `REVISION_READ_BATCH` (20) ids. 20 keeps the PostgREST URL and the statement smaller than the batch of 100 that timed out on 4 Dec. Interactive `detectWikiDuplicates` (`job` false) still reads revisions in batches of 100. `detectWikiDuplicates` accepts that corpus and does not query revisions again for those pages. Page detection runs with concurrency 4. If the corpus load throws or returns no blocks, the scan falls back to today's per-page `detectWikiDuplicates` call so a bad prefetch cannot blank the run.
 
 Alert writes for the pages detected in this invocation stay in the existing order (identical, then reclassified, then overlap) so clustering still sees the whole prefix. The open-pair unique index remains the backstop: a unique violation on insert is treated as the row already existing, not as a failed pass.
 
 ### OpenAI
 
-`createChatResponseWithOpenAI` takes an optional timeout. The recommendation call uses 8000 ms and `maxRetries: 0`. Timeout, non-JSON, and provider errors keep today's fallback text and still write the alert.
+`createChatResponseWithOpenAI` takes an optional timeout. The recommendation call uses 8000 ms and `maxRetries: 0`. Timeout, non-JSON, and provider errors keep today's fallback text and still write the alert. There is no separate numeric call cap: calls are one at a time and stop at the write budget. If the provider rejects after the local timeout has already returned the fallback, that rejection is ignored and not logged.
 
 ### Cron schedule and continuations
 
@@ -86,9 +86,9 @@ Alert writes for the pages detected in this invocation stay in the existing orde
 | Schedule | UTC | America/Phoenix |
 | --- | --- | --- |
 | `30 14 * * *` | 14:30 | 07:30 |
-| `0 15 * * *` | 15:00 | 08:00 |
+| `30 15 * * *` | 15:30 | 08:30 |
 
-Phoenix does not observe DST. 07:30 is after the 06:00 data-sync chain and after the 07:00 snapshot refresh hour. The 08:00 slot is a second chance the same morning.
+Phoenix does not observe DST. 07:30 is after the 06:00 data-sync chain and after the 07:00 snapshot refresh hour. The 08:30 slot is a second chance the same morning, after the 08:00 snapshot refresh starts. The 06:00–06:45 sync window and the 06:45 watchdog stay clear of both slots.
 
 The route sets `export const maxDuration = 300`.
 
@@ -96,15 +96,15 @@ Vercel cron limits, from the Vercel docs page "Usage & Pricing for Cron Jobs" (u
 
 - Every plan: 100 cron jobs per project.
 - Hobby: each expression runs at most once per day, and the invocation may land any time in that hour (±59 minutes). Both expressions above are once a day and sit in different hours, so they are legal on Hobby and their windows do not overlap.
-- Pro and Enterprise: per-minute precision, so these fire at 14:30 and 15:00 UTC.
+- Pro and Enterprise: per-minute precision, so these fire at 14:30 and 15:30 UTC.
 - A cron run is a normal function invocation. Hobby function duration tops out at 300 seconds. This route stays at 300 even where Pro would allow more.
 
 One invocation may not finish a cold pass. Two mechanisms cover that:
 
-1. Self-continue. When the scan saved a cursor and pages remain, the route schedules one follow-up `GET` of itself with the same bearer and `x-canopy-alerts-scan-hop`. `after()` from `next/server` runs that fetch after the response. The hop starts at 0 for a cron hit and stops after 6 follow-ups (7 invocations in one chain). A hop that finds a fresh `run_started_at` returns `in_progress`. The chain cannot loop if the cursor does not move: the route continues only when the scan reports `resume: true`.
-2. The 15:00 UTC cron is the backup when the process is killed after the cursor save and before `after()` runs, and when a chain hits the hop cap. The cursor is durable, so the next slot, or the next day, continues the same pass.
+1. Self-continue. When the scan saved a cursor and pages remain, the route schedules one follow-up `GET` of itself with the same bearer, `x-canopy-alerts-scan-hop`, and `x-canopy-alerts-scan-ack: 1`. `after()` from `next/server` runs that fetch after the response. The acknowledged follow-up returns `{ accepted: true }` as soon as auth succeeds and runs the scan in its own `after()`, so the parent waits only for that short response. The hop starts at 0 for a cron hit and stops after 6 follow-ups (7 invocations in one chain). A hop that finds a fresh `run_started_at` returns `in_progress`. The chain cannot loop if the cursor does not move: the route continues only when the scan reports `resume: true`. The parent fetch gives up after 15 seconds. The cursor is already saved, so a follow-up that never starts is picked up by the next cron slot.
+2. The 15:30 UTC cron is the backup when the process is killed after the cursor save and before `after()` runs, and when a chain hits the hop cap. The cursor is durable, so the next slot, or the next day, continues the same pass.
 
-Self-continue is not a substitute for the second cron, and the second cron is not a substitute for self-continue. A kill before `after()` would otherwise wait until the next day. A pass that needs more than two chunks would otherwise take more than one day if the only help were the 15:00 slot.
+Self-continue is not a substitute for the second cron, and the second cron is not a substitute for self-continue. A kill before `after()` would otherwise wait until the next day. A pass that needs more than two chunks would otherwise take more than one day if the only help were the 15:30 slot.
 
 The follow-up uses the already-checked bearer. It does not add a new auth path. If the production flag is off, the follow-up gets 403 and stops.
 
@@ -116,7 +116,7 @@ At the end of an invocation the scan logs one line:
 [wiki-alerts-scan] { pages, pairs, written, opened, updated, skipped, completed, partial, resume, durationMs }
 ```
 
-`alerts_scan_failed` is a new `public.hub_alerts.kind`. `app_private.insert_hub_alert` accepts it and inserts at most one row per Phoenix date, the same shape as `sync_missed_cutoff`. The route and the stale-run check call `recordHubAlert` in `lib/hub-alerts.ts`. A failed insert is logged and does not change the HTTP status. Nothing sends mail.
+`alerts_scan_failed` is a new `public.hub_alerts.kind`. `app_private.insert_hub_alert` accepts it and inserts at most one row per Phoenix date, the same shape as `sync_missed_cutoff`. The route, the stale-run check, and a failure while grouping identical pages call `recordHubAlert` in `lib/hub-alerts.ts`. Stopping for the time budget before any page is detected does not. A failed insert is logged and does not change the HTTP status. Nothing sends mail.
 
 ### Migration
 
@@ -197,4 +197,4 @@ Also run `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`. `pnpm tes
 
 ## What happens on merge
 
-`deploy.yml` applies `202612040003_wiki_alert_scan_cursor.sql` and deploys the app. Vercel replaces the 13:00 UTC cron with 14:30 and 15:00 UTC. The first enabled morning either finishes the cold pass or leaves a cursor. Later mornings, after `last_page_updated_at` is set, scan only pages edited since that watermark. No manual SQL and no env change are required for the fix to take effect. The enable flag stays whatever production already has.
+`deploy.yml` applies `202612040003_wiki_alert_scan_cursor.sql` and deploys the app. Vercel replaces the 13:00 UTC cron with 14:30 and 15:30 UTC. The first enabled morning either finishes the cold pass or leaves a cursor. Later mornings, after `last_page_updated_at` is set, scan only pages edited since that watermark. No manual SQL and no env change are required for the fix to take effect. The enable flag stays whatever production already has.

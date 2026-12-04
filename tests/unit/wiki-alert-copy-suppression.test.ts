@@ -133,6 +133,7 @@ function fakeClient(
         neq: () => query,
         gt: () => query,
         lte: () => query,
+        or: () => query,
         order: () => query,
         range: () => query,
         limit: () => query,

@@ -70,7 +70,7 @@ Already present in Production (no change): `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUB
 
 Must **not** be in Production: `NEXT_PUBLIC_ALLOW_STAGING_PASSWORD_LOGIN`, `CANOPY_ALLOW_STAGING_ALERTS_JOB`. Even if they were present, the code gates both on the staging project ref.
 
-The alerts cron ships ON in `vercel.json`: `30 14 * * *` and `0 15 * * *`, daily at 7:30 and 8:00 AM Arizona (America/Phoenix), calling `/api/wiki/alerts/scan`. The second slot resumes a pass that did not finish at 7:30. Vercel registers it on the production deploy. It remains inert until all three production settings above exist with matching secrets and the enable flag set to `true`. The scan never sends email.
+The alerts cron ships ON in `vercel.json`: `30 14 * * *` and `30 15 * * *`, daily at 7:30 and 8:30 AM Arizona (America/Phoenix), calling `/api/wiki/alerts/scan`. The second slot resumes a pass that did not finish at 7:30. Vercel registers it on the production deploy. It remains inert until all three production settings above exist with matching secrets and the enable flag set to `true`. The scan never sends email.
 
 ## 4. Release day: preflight (read-only)
 

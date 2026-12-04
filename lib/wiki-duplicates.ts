@@ -324,11 +324,12 @@ export async function loadDuplicateCorpus(
   )
   const revisions = new Map<string, unknown>()
   const ids = pages.map((page) => page.current_revision_id!)
-  for (let start = 0; start < ids.length; start += REVISION_READ_BATCH) {
+  const batch = job ? REVISION_READ_BATCH : 100
+  for (let start = 0; start < ids.length; start += batch) {
     const { data, error } = await supabase
       .from("wiki_page_revisions")
       .select("id,node_id,blocks")
-      .in("id", ids.slice(start, start + REVISION_READ_BATCH))
+      .in("id", ids.slice(start, start + batch))
     if (error) throw new Error(error.message)
     for (const revision of Array.isArray(data) ? data : []) {
       if (byId.get(revision.node_id)?.current_revision_id === revision.id)

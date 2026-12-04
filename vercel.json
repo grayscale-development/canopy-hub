@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/wiki/alerts/scan",
-      "schedule": "0 15 * * *"
+      "schedule": "30 15 * * *"
     }
   ]
 }

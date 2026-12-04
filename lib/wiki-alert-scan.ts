@@ -101,31 +101,29 @@ async function recommendationText(
   }
   if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_CHAT_MODEL?.trim())
     return { ...fallback, failed: false }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("recommendation timed out")),
+      RECOMMENDATION_TIMEOUT_MS
+    )
+  })
+  const request = createChatResponseWithOpenAI(
+    {
+      model: getChatModel(),
+      ...buildAlertRecommendationPrompt(ALERT_RECOMMENDATION_INSTRUCTIONS, {
+        pageTitle,
+        passage,
+        canonicalTitle,
+        canonicalPath,
+        match,
+      }),
+      prompt_cache_key: "wiki-alert-recommendation",
+    },
+    { timeoutMs: RECOMMENDATION_TIMEOUT_MS }
+  )
   try {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("recommendation timed out")),
-        RECOMMENDATION_TIMEOUT_MS
-      )
-    })
-    const response = await Promise.race([
-      createChatResponseWithOpenAI(
-        {
-          model: getChatModel(),
-          ...buildAlertRecommendationPrompt(ALERT_RECOMMENDATION_INSTRUCTIONS, {
-            pageTitle,
-            passage,
-            canonicalTitle,
-            canonicalPath,
-            match,
-          }),
-          prompt_cache_key: "wiki-alert-recommendation",
-        },
-        { timeoutMs: RECOMMENDATION_TIMEOUT_MS }
-      ),
-      timeout,
-    ]).finally(() => clearTimeout(timer))
+    const response = await Promise.race([request, timeout])
     const result: unknown = JSON.parse(response.output_text)
     if (!result || typeof result !== "object")
       return { ...fallback, failed: true }
@@ -160,6 +158,11 @@ async function recommendationText(
     }
   } catch {
     return { ...fallback, failed: true }
+  } finally {
+    clearTimeout(timer)
+    // The race settles on the first result. A provider rejection that arrives
+    // after the timeout must not surface as an unhandled rejection or a log.
+    void request.catch(() => {})
   }
 }
 
@@ -519,8 +522,14 @@ type ScanStateRow = {
   run_started_at?: string | null
 }
 
-function pageSortKey(page: ScanPage) {
-  return `${page.updated_at ?? ""}\0${page.id}`
+function comparePages(a: ScanPage, b: ScanPage) {
+  const left = a.updated_at ?? ""
+  const right = b.updated_at ?? ""
+  if (left < right) return -1
+  if (left > right) return 1
+  if (a.id < b.id) return -1
+  if (a.id > b.id) return 1
+  return 0
 }
 
 function isAfterCursor(
@@ -565,6 +574,70 @@ const clearedPass = {
   run_started_at: null,
 }
 
+function markerIsStale(value: string | null | undefined, now: number) {
+  if (!value) return false
+  const age = now - Date.parse(value)
+  if (!Number.isFinite(age)) return true
+  return age >= SCAN_STALE_RUN_MS || age <= -SCAN_STALE_RUN_MS
+}
+
+function runLeaseFilter(now: number) {
+  const staleBefore = new Date(now - SCAN_STALE_RUN_MS).toISOString()
+  const futureAfter = new Date(now + SCAN_STALE_RUN_MS).toISOString()
+  return `run_started_at.is.null,run_started_at.lt."${staleBefore}",run_started_at.gt."${futureAfter}"`
+}
+
+async function claimScanRun(
+  supabase: Client,
+  exists: boolean,
+  previous: string | null | undefined,
+  now: number
+): Promise<
+  | { status: "claimed"; stale: boolean }
+  | { status: "busy" }
+  | { status: "unavailable" }
+> {
+  const startedAt = new Date(now).toISOString()
+  if (!exists) {
+    try {
+      const inserted = await supabase
+        .from("wiki_alert_scan_state")
+        .insert({ singleton: true, run_started_at: startedAt })
+        .select("singleton")
+        .maybeSingle()
+      if (!inserted.error && inserted.data)
+        return { status: "claimed", stale: false }
+      const code = (inserted.error as { code?: string } | null)?.code
+      if (code === "23505") return { status: "busy" }
+    } catch {
+      // A transport error with no row yet is the same as a failed insert.
+    }
+    console.error("Wiki alerts scan state could not be saved")
+    return { status: "unavailable" }
+  }
+  try {
+    const updated = await supabase
+      .from("wiki_alert_scan_state")
+      .update({ run_started_at: startedAt })
+      .eq("singleton", true)
+      .or(runLeaseFilter(now))
+      .select("singleton")
+      .maybeSingle()
+    if (updated.error)
+      throw new Error("Wiki alerts scan state could not be saved")
+    if (!updated.data) return { status: "busy" }
+    return { status: "claimed", stale: markerIsStale(previous, now) }
+  } catch (error) {
+    console.error("Wiki alerts scan state could not be saved")
+    if (
+      error instanceof Error &&
+      error.message === "Wiki alerts scan state could not be saved"
+    )
+      throw error
+    throw new Error("Wiki alerts scan state could not be saved")
+  }
+}
+
 export async function scanWikiAlerts(
   supabase: Client,
   options: { full?: boolean; budgetMs?: number } = {}
@@ -587,16 +660,21 @@ export async function scanWikiAlerts(
   if (state.error) throw state.error
   const row = (state.data ?? {}) as ScanStateRow
   const resuming = !!row.pass_started_at
-  if (row.run_started_at) {
-    const age = Date.now() - Date.parse(row.run_started_at)
-    if (Number.isFinite(age) && age >= 0 && age < SCAN_STALE_RUN_MS) {
-      console.info("[wiki-alerts-scan]", {
-        skipped: true,
-        reason: "in_progress",
-        durationMs: Date.now() - started,
-      })
-      return { skipped: true as const, reason: "in_progress" as const }
-    }
+  let exists = !!state.data
+  const now = Date.now()
+  const claim = await claimScanRun(supabase, exists, row.run_started_at, now)
+  if (claim.status === "busy") {
+    console.info("[wiki-alerts-scan]", {
+      skipped: true,
+      reason: "in_progress",
+      durationMs: Date.now() - started,
+    })
+    return { skipped: true as const, reason: "in_progress" as const }
+  }
+  const claimedRun = claim.status === "claimed"
+  if (claimedRun) exists = true
+  if (claimedRun && claim.stale) {
+    const age = now - Date.parse(row.run_started_at ?? "")
     await recordHubAlert(
       {
         kind: "alerts_scan_failed",
@@ -608,11 +686,6 @@ export async function scanWikiAlerts(
       supabase
     )
   }
-  let exists = !!state.data
-  const marked = await saveScanState(supabase, exists, {
-    run_started_at: new Date().toISOString(),
-  })
-  if (marked) exists = true
   const watermark = row.last_page_updated_at ?? null
   try {
     return await runScan(supabase, options, {
@@ -628,7 +701,8 @@ export async function scanWikiAlerts(
       watermark,
     })
   } catch (error) {
-    await saveScanState(supabase, exists, { run_started_at: null })
+    if (claimedRun)
+      await saveScanState(supabase, exists, { run_started_at: null })
     throw error
   }
 }
@@ -738,7 +812,7 @@ async function runScan(
         resuming ? (row.cursor_page_id ?? null) : null
       )
     )
-    .sort((a, b) => pageSortKey(a).localeCompare(pageSortKey(b)))
+    .sort(comparePages)
   let hadFailure = false
   let pagesChecked = 0,
     pairs = 0,
@@ -857,6 +931,14 @@ async function runScan(
       hadFailure = true
       identicalFailure = true
       clusterFailure = true
+      await recordHubAlert(
+        {
+          kind: "alerts_scan_failed",
+          message: "Wiki alerts scan could not group identical pages.",
+          sourceKey: "wiki_alerts_scan",
+        },
+        supabase
+      )
     }
   } else clusterFailure = true
   let copies = new Set<string>()
@@ -1103,9 +1185,11 @@ async function runScan(
     const keysByPage = new Map<string, string[]>()
     for (const candidate of candidates.values()) {
       const key = [candidate.page.id, candidate.match.pageId].sort().join(":")
-      const list = keysByPage.get(candidate.page.id) ?? []
-      list.push(key)
-      keysByPage.set(candidate.page.id, list)
+      for (const id of [candidate.page.id, candidate.match.pageId]) {
+        const list = keysByPage.get(id) ?? []
+        list.push(key)
+        keysByPage.set(id, list)
+      }
     }
     for (let index = 0; index < prefix; index++) {
       const keys = keysByPage.get(ordered[index]!.id) ?? []

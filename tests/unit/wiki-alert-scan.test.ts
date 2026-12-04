@@ -59,6 +59,7 @@ function scanClient(
           return query
         },
         lte: () => query,
+        or: () => query,
         in: () => query,
         order: () => query,
         range: () => query,
@@ -447,6 +448,50 @@ describe("alerts scan", () => {
     }
   })
 
+  it("ignores a recommendation rejection that arrives after the timeout", async () => {
+    vi.useFakeTimers()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
+      vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
+      let rejectRequest: (error: Error) => void = () => {}
+      vi.mocked(createChatResponseWithOpenAI).mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            rejectRequest = reject
+          })
+      )
+      vi.mocked(detectWikiDuplicates).mockImplementation(
+        async (_client, _user, id) =>
+          id === "a" ? duplicate("rev-a") : duplicate("rev-b", [])
+      )
+      const { client, alerts } = scanClient()
+      const pending = scanWikiAlerts(client)
+      await vi.advanceTimersByTimeAsync(RECOMMENDATION_TIMEOUT_MS)
+      const result = await pending
+      vi.useRealTimers()
+      rejectRequest(new Error("late provider failure"))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(result).toMatchObject({ written: 1, skippedCount: 1 })
+      expect(alerts[0]?.recommendation).toMatchObject({
+        summary:
+          "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth.",
+      })
+      expect(unhandled).toEqual([])
+      expect(JSON.stringify(log.mock.calls)).not.toContain(
+        "late provider failure"
+      )
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      vi.useRealTimers()
+    }
+  })
+
   it("skips unchanged pages without detecting or writing alerts, but records success", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
     vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
@@ -457,6 +502,8 @@ describe("alerts scan", () => {
         eq: () => query,
         neq: () => query,
         gt: () => query,
+        lte: () => query,
+        or: () => query,
         order: () => query,
         range: () => query,
         limit: () => query,
@@ -555,6 +602,7 @@ describe("alerts scan", () => {
           select: () => query,
           eq: () => query,
           neq: () => query,
+          or: () => query,
           in: () => query,
           order: () => query,
           range: () => query,

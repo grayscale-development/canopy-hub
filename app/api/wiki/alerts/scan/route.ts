@@ -18,7 +18,9 @@ function scheduleContinuation(request: Request, hop: number) {
         headers: {
           authorization: request.headers.get("authorization") ?? "",
           "x-canopy-alerts-scan-hop": String(hop),
+          "x-canopy-alerts-scan-ack": "1",
         },
+        signal: AbortSignal.timeout(15_000),
       })
     } catch {
       // The cursor is already saved. The next cron slot continues the pass.
@@ -31,26 +33,13 @@ function scheduleContinuation(request: Request, hop: number) {
   }
 }
 
-export async function POST(request: Request) {
-  const gate = wikiAlertsJobGate()
-  if (!gate.allowed)
-    return NextResponse.json({ error: gate.reason }, { status: 403 })
-  const secret = process.env.CANOPY_ALERTS_SCAN_SECRET
-  const bearer = request.headers
-    .get("authorization")
-    ?.match(/^Bearer (.+)$/i)?.[1]
-  const expected = Buffer.from(secret ?? "")
-  const actual = Buffer.from(bearer ?? "")
-  if (
-    !secret ||
-    !bearer ||
-    actual.length !== expected.length ||
-    !timingSafeEqual(actual, expected)
-  )
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+async function runAuthorizedScan(
+  request: Request,
+  admin: ReturnType<typeof createSupabaseAdminClient>,
+  secret: string
+) {
   const hop = Number(request.headers.get("x-canopy-alerts-scan-hop") ?? "0")
   const safeHop = Number.isInteger(hop) && hop >= 0 ? hop : 0
-  const admin = createSupabaseAdminClient()
   try {
     const result = await scanWikiAlerts(admin)
     if ("stateSaved" in result && result.stateSaved === false) {
@@ -63,11 +52,7 @@ export async function POST(request: Request) {
         admin
       )
     }
-    if (
-      "resume" in result &&
-      result.resume &&
-      safeHop < SCAN_CONTINUATION_CAP
-    )
+    if ("resume" in result && result.resume && safeHop < SCAN_CONTINUATION_CAP)
       scheduleContinuation(request, safeHop + 1)
     return NextResponse.json(result)
   } catch (error) {
@@ -94,6 +79,40 @@ export async function POST(request: Request) {
       { status: 500 }
     )
   }
+}
+
+export async function POST(request: Request) {
+  const gate = wikiAlertsJobGate()
+  if (!gate.allowed)
+    return NextResponse.json({ error: gate.reason }, { status: 403 })
+  const secret = process.env.CANOPY_ALERTS_SCAN_SECRET
+  const bearer = request.headers
+    .get("authorization")
+    ?.match(/^Bearer (.+)$/i)?.[1]
+  const expected = Buffer.from(secret ?? "")
+  const actual = Buffer.from(bearer ?? "")
+  if (
+    !secret ||
+    !bearer ||
+    actual.length !== expected.length ||
+    !timingSafeEqual(actual, expected)
+  )
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  const admin = createSupabaseAdminClient()
+  // An acknowledged follow-up returns before its scan. The parent only waits
+  // for this short response, which keeps after() inside maxDuration.
+  if (request.headers.get("x-canopy-alerts-scan-ack") === "1") {
+    const task = async () => {
+      await runAuthorizedScan(request, admin, secret)
+    }
+    try {
+      after(task)
+    } catch {
+      void task()
+    }
+    return NextResponse.json({ accepted: true })
+  }
+  return runAuthorizedScan(request, admin, secret)
 }
 
 export async function GET(request: Request) {

@@ -162,6 +162,7 @@ function statefulClient(
           ltes[key] = value
           return query
         },
+        or: () => query,
         in: (key: string, value: unknown[]) => {
           ins[key] = value
           return query

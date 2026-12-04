@@ -45,4 +45,4 @@ The 150,695 ms includes 48,194 ms of in-process comparison after the injected sl
 
 A wiki that does not fit in 240 s saves a cursor and resumes. `tests/unit/wiki-alert-scan-resume.test.ts` (part of `pnpm test`) uses fake timers: the first call processes one page and returns `resume: true`, the second finishes the other pages, and a later full scan updates the same four alerts without inserting a fifth. A recommendation that never resolves falls back after 8 s and the run still completes (`tests/unit/wiki-alert-scan.test.ts`).
 
-The 15:00 UTC cron is the backup when the process is killed after the cursor save and before the in-request follow-up runs. This fixture did not need it.
+The 15:30 UTC cron is the backup when the process is killed after the cursor save and before the in-request follow-up runs. This fixture did not need it. The second review did not re-run this measurement. The timed path is still batches of 20, a 240 s budget, and the same fixture.

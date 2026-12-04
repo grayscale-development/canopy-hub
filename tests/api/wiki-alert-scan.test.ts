@@ -102,4 +102,63 @@ describe("alerts scan route gate", () => {
       expect.anything()
     )
   })
+  it("asks a follow-up to acknowledge before that follow-up scans", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        new Response(JSON.stringify({ accepted: true }), { status: 200 })
+      )
+    state.scan.mockResolvedValue({
+      skipped: false,
+      resume: true,
+      pages: 1,
+    })
+    const response = await POST(request())
+    expect(response.status).toBe(200)
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled())
+    const init = fetchMock.mock.calls[0]?.[1]
+    const headers = new Headers(init?.headers)
+    expect(headers.get("x-canopy-alerts-scan-ack")).toBe("1")
+    expect(headers.get("authorization")).toBe("Bearer test-secret")
+    expect(headers.get("x-canopy-alerts-scan-hop")).toBe("1")
+    expect(init?.method).toBe("GET")
+    fetchMock.mockRestore()
+  })
+  it("returns before an acknowledged follow-up finishes scanning", async () => {
+    let started = false
+    let release: (value: unknown) => void = () => {}
+    state.scan.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          started = true
+          release = resolve
+        })
+    )
+    const response = await GET(
+      new Request("http://localhost", {
+        method: "GET",
+        headers: {
+          authorization: "Bearer test-secret",
+          "x-canopy-alerts-scan-ack": "1",
+          "x-canopy-alerts-scan-hop": "1",
+        },
+      })
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ accepted: true })
+    expect(started).toBe(true)
+    expect(state.scan).toHaveBeenCalledTimes(1)
+    release({ skipped: true, reason: "unchanged" })
+    await Promise.resolve()
+  })
+  it("still requires the secret on an acknowledged follow-up", async () => {
+    const response = await POST(
+      new Request("http://localhost", {
+        method: "POST",
+        headers: { "x-canopy-alerts-scan-ack": "1" },
+      })
+    )
+    expect(response.status).toBe(401)
+    expect(state.scan).not.toHaveBeenCalled()
+  })
 })
