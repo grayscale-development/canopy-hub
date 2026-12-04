@@ -3,7 +3,6 @@ import { redirect } from "next/navigation"
 import {
   ADVANCED_SETTINGS_ACCESS_PERMISSION,
   AI_SETTINGS_ACCESS_PERMISSION,
-  BETA_1_PERMISSION,
   FEEDBACK_MANAGE_PERMISSION,
   PERMISSIONS_ACCESS_PERMISSION,
   SETTINGS_ACCESS_PERMISSION,
@@ -44,7 +43,6 @@ export default async function SettingsPage() {
   const [
     canAccessPermissions,
     canAccessAiSettings,
-    canAccessBeta1,
     canAccessAdvancedSettings,
   ] = await Promise.all([
     userHasPermissionCode({
@@ -60,11 +58,6 @@ export default async function SettingsPage() {
     userHasPermissionCode({
       supabase,
       userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
       code: ADVANCED_SETTINGS_ACCESS_PERMISSION,
     }),
   ])
@@ -73,7 +66,7 @@ export default async function SettingsPage() {
     redirect("/settings/permissions")
   }
 
-  if (canAccessAiSettings && canAccessBeta1) {
+  if (canAccessAiSettings) {
     redirect("/settings/milo")
   }
 

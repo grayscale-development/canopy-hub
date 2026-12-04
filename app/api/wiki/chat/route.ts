@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { getMiloUserContext } from "@/lib/milo/user-context"
 import { findPageCandidates } from "@/lib/milo/find-page"
 import { getMiloProposal, saveMiloProposal } from "@/lib/milo/proposal-store"
@@ -71,16 +69,6 @@ export async function GET(request: Request) {
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
-
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-
-  if (!canAccessBeta1) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
   const { searchParams } = new URL(request.url)
@@ -348,15 +336,6 @@ export async function DELETE(request: Request) {
   } = await supabase.auth.getUser()
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  if (
-    !(await userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }))
-  ) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-  }
   const threadId = new URL(request.url).searchParams.get("threadId")?.trim()
   if (!z.string().uuid().safeParse(threadId).success) {
     return NextResponse.json({ error: "Chat not found." }, { status: 404 })
@@ -399,16 +378,6 @@ export async function POST(request: Request) {
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
-
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-
-  if (!canAccessBeta1) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
   let payload: ChatRequestBody | null = null

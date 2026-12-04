@@ -1,7 +1,5 @@
 import { NextResponse } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 
 export async function POST(request: Request) {
@@ -11,15 +9,6 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser()
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  if (
-    !(await userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }))
-  ) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-  }
 
   const body = await request.json().catch(() => null)
   if (

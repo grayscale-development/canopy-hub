@@ -7,8 +7,6 @@ import "./globals.css"
 import { ThemeProvider } from "@/components/theme-provider"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { WikiChatModalProvider } from "@/components/wiki/wiki-chat-modal"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { cn } from "@/lib/utils"
 
@@ -34,14 +32,7 @@ export default async function RootLayout({
   // Report Shuffle embeds report pages in an iframe; the outer page already
   // has Milo, so embedded pages get no second launcher.
   const embedded = (await headers()).get("sec-fetch-dest") === "iframe"
-  const canUseMilo =
-    user && !embedded
-      ? await userHasPermissionCode({
-          supabase,
-          userId: user.id,
-          code: BETA_1_PERMISSION,
-        }).catch(() => false)
-      : false
+  const canUseMilo = Boolean(user) && !embedded
   const identity = user?.identities?.find(
     (item) => item.provider === "google"
   )?.identity_data

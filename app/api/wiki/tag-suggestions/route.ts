@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { WIKI_MANAGE_PERMISSION, type WikiTagRow } from "@/lib/wiki"
@@ -16,14 +15,6 @@ export async function GET(request: Request) {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ results: [] }, { status: 401 })
-  if (
-    !(await userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }))
-  )
-    return NextResponse.json({ results: [] }, { status: 403 })
   return NextResponse.json({
     results: await matchSemanticWikiTags(supabase, name),
   })
@@ -35,12 +26,13 @@ export async function POST(request: Request) {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ results: [] }, { status: 401 })
-  const permissions = await Promise.all(
-    [BETA_1_PERMISSION, WIKI_MANAGE_PERMISSION].map((code) =>
-      userHasPermissionCode({ supabase, userId: user.id, code })
-    )
+  if (
+    !(await userHasPermissionCode({
+      supabase,
+      userId: user.id,
+      code: WIKI_MANAGE_PERMISSION,
+    }))
   )
-  if (permissions.some((allowed) => !allowed))
     return NextResponse.json({ results: [] }, { status: 403 })
   const input: unknown = await request.json().catch(() => null)
   if (!input || typeof input !== "object")

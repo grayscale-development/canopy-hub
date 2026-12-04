@@ -4,7 +4,6 @@ import { buildNumericWikiPath } from "@/lib/wiki-paths"
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
@@ -77,20 +76,13 @@ async function getWikiManagerClient() {
     redirect("/login")
   }
 
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 
-  if (!canAccessBeta1 || !canManageWiki) {
+  if (!canManageWiki) {
     throw new Error("You do not have permission to manage the Wiki.")
   }
 

@@ -3,7 +3,6 @@
 import { revalidatePath } from "next/cache"
 import { redirect } from "next/navigation"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { WIKI_MANAGE_PERMISSION } from "@/lib/wiki"
@@ -23,19 +22,12 @@ export async function manageWikiTagAction(input: {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) redirect("/login")
-  const [canAccess, canManage] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
-  if (!canAccess || !canManage)
+  const canManage = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
+  if (!canManage)
     return {
       ok: false,
       message: "You do not have permission to manage the Wiki.",

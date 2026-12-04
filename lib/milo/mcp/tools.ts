@@ -860,14 +860,7 @@ async function wikiTagSearch(args: JsonObject, supabase: MiloClient) {
   const {
     data: { user },
   } = await supabase.auth.getUser()
-  if (
-    !user ||
-    !(await userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: "beta.1",
-    }))
-  ) {
+  if (!user) {
     throw new Error("Wiki tags are not available to this user")
   }
   const query = getString(args.query)
