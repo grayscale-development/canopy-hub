@@ -1,6 +1,22 @@
 # Employee directory timings
 
-Local synthetic run on 4 Dec 2026. This is not a production measurement. Production, read-only, before this change: the same select took 7,938 ms, returned 1,028 rows, and wrote 909 temp blocks, then Postgres canceled it at the 8 second `authenticated` statement timeout. The parent measures production again after the change. Nothing here connected to staging or production.
+Local synthetic run on 4 Dec 2026, plus the parent's production read from the same day. Nothing in this worktree connected to staging or production.
+
+## Production (real data, read-only)
+
+Parent session, 4 Dec 2026 about 3:20 PM MST. PostgreSQL 17. Read-only, session temp tables only. `authenticated` statement timeout is 8 seconds.
+
+| Read | Result |
+| --- | --- |
+| Old view, `authenticated`, warm | p50 769 ms, p95 815 ms |
+| Old view, `authenticated`, cold single run | 4,255 ms, 7.2 MB sort spill |
+| Old view under load, earlier the same day | 7,938 ms, then cancelled at 8 seconds. 1,028 rows, 909 temp blocks |
+| New view shape with a precomputed context table, `authenticated` | p50 11.2 ms, p95 13.9 ms |
+| Refresh query | about 600 ms for 827 context rows |
+
+The new-view number is the join to the context table. It does not include `employee_directory_payload_fields`. That function reads `raw_payload` on the row it is passed and does not query `raw.employees` or `raw.production_data` again.
+
+The local section below is a separate synthetic fixture on PostgreSQL 15.8. It is not the production measurement.
 
 ## How
 
@@ -63,4 +79,4 @@ Targets for the new view: p95 under 100 ms, temp blocks written = 0. Both met on
 
 After those calls: 1,028 directory rows, 1,028 cache rows, 64,092 production rows.
 
-Target: refresh under 8 seconds, because PostgreSQL 15 does not let the function's `statement_timeout` extend the authenticator's 8 second timer. Met on this fixture (about 310–330 ms). Production data is wider and may be slower. The migration role is not under that 8 second cap; the next `production_data` sync is.
+Target: refresh under 8 seconds, because a function `statement_timeout` does not extend the authenticator's 8 second timer (checked on PostgreSQL 15.8; production is 17 and uses the same cap). Met on this fixture (about 310–330 ms). The production refresh query finished in about 600 ms for 827 context rows. The migration role is not under that 8 second cap; the next `production_data` sync is.

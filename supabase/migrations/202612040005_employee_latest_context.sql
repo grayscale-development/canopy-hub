@@ -29,9 +29,11 @@ create policy report_read_authenticated on raw.employee_latest_context
 comment on table raw.employee_latest_context is
   'Latest division and branch for each production role user. Derived from raw.production_data. The app reads it through data.employee_directory_rows. Authenticated can select and cannot write.';
 
--- First non-empty string value for the key list. Non-strings are ignored,
--- matching getPayloadTextValue in lib/hub-data.ts. Not a REST RPC: app_private
--- is not an exposed schema.
+-- First non-empty string value for the key list. Non-strings are ignored.
+-- Leading and trailing whitespace matches JavaScript trim() in
+-- getPayloadTextValue: WhiteSpace (including Zs) and LineTerminator.
+-- A whitespace-only earlier key is skipped, so the next key can win.
+-- Not a REST RPC: app_private is not an exposed schema.
 create or replace function app_private.payload_first_text(p_payload jsonb, p_keys text[])
 returns text
 language sql
@@ -47,7 +49,15 @@ as $$
   cross join lateral (
     select case
       when pg_catalog.jsonb_typeof(extracted.item) = 'string'
-        then nullif(pg_catalog.btrim(extracted.item #>> '{}'), ''::text)
+        then nullif(
+          pg_catalog.regexp_replace(
+            extracted.item #>> '{}',
+            U&'^[[:space:]\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF]+|[[:space:]\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF]+$',
+            '',
+            'g'
+          ),
+          ''::text
+        )
       else null
     end as value
   ) picked
@@ -67,11 +77,21 @@ set search_path = ''
 set work_mem = '64MB'
 as $function$
 begin
-  -- Local only. On PostgreSQL 15 this does not extend the authenticator's
-  -- 8 second timer when PostgREST is the caller. work_mem above keeps the
-  -- role sort in memory so this statement can finish inside that timer.
-  -- The migration role is not under that timer and populates the table here.
+  -- Local to this transaction. Hosted PostgREST still cancels the call at
+  -- the authenticator's 8 second statement_timeout (checked on PostgreSQL
+  -- 15.8; production is 17). work_mem above keeps the role sort in memory.
+  -- The measured production refresh is about 600 ms. The migration role is
+  -- not under that timer and populates the table here.
   perform pg_catalog.set_config('statement_timeout', '10min', true);
+
+  -- One refresh at a time. Identical snapshots already lock user_id in one
+  -- order. Two snapshots can deadlock when one updates a row the other
+  -- deletes. The lock lasts until the caller transaction ends. The migration
+  -- calls this function in that same transaction, and other sessions cannot
+  -- see the function until it commits.
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended('raw.employee_latest_context', 481516)
+  );
 
   with next_rows as materialized (
     select distinct on (rc.user_id)

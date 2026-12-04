@@ -29,14 +29,17 @@ function directoryRow(id: string, extra: Record<string, unknown> = {}) {
 }
 
 function pagedClient(pages: unknown[][]) {
-  const calls: Array<{ select: string; from: number; to: number }> = []
+  const calls: Array<{ select: string; gt: string | null; limit: number }> = []
   let index = 0
+  let pendingGt: string | null = null
   const request = {
     select: vi.fn(),
     order: vi.fn(),
-    range: vi.fn(async (from: number, to: number) => {
+    gt: vi.fn(),
+    limit: vi.fn(async (limit: number) => {
       const select = request.select.mock.calls.at(-1)?.[0]
-      calls.push({ select, from, to })
+      calls.push({ select, gt: pendingGt, limit })
+      pendingGt = null
       const page = pages[index] ?? []
       index += 1
       return { data: page, error: null }
@@ -44,6 +47,10 @@ function pagedClient(pages: unknown[][]) {
   }
   request.select.mockReturnValue(request)
   request.order.mockReturnValue(request)
+  request.gt.mockImplementation((_column: string, value: string) => {
+    pendingGt = value
+    return request
+  })
   return {
     calls,
     request,
@@ -60,7 +67,7 @@ describe("fetchEmployeeDirectoryRows", () => {
     vi.clearAllMocks()
   })
 
-  it("pages by user_id and does not select raw_payload", async () => {
+  it("pages by user_id with a keyset and does not select raw_payload", async () => {
     const first = Array.from({ length: 1000 }, (_, index) =>
       directoryRow(String(index).padStart(4, "0"))
     )
@@ -89,9 +96,9 @@ describe("fetchEmployeeDirectoryRows", () => {
     expect(paged.request.order).toHaveBeenCalledWith("user_id", {
       ascending: true,
     })
-    expect(paged.calls.map((call) => [call.from, call.to])).toEqual([
-      [0, 999],
-      [1000, 1999],
+    expect(paged.calls.map((call) => [call.gt, call.limit])).toEqual([
+      [null, 1000],
+      ["0999", 1000],
     ])
     const ada = rows.find((row) => row.id === "1000")
     expect(ada).toMatchObject({
@@ -110,6 +117,21 @@ describe("fetchEmployeeDirectoryRows", () => {
     const rows = await fetchEmployeeDirectoryRows()
 
     expect(rows.map((row) => row.id)).toEqual(["1", "2"])
+    expect(paged.calls).toEqual([
+      { select: SELECT_LIST, gt: null, limit: 1000 },
+    ])
+  })
+
+  it("stops when a full page does not advance the user_id cursor", async () => {
+    const stuck = Array.from({ length: 1000 }, () =>
+      directoryRow("x", { user_id: "" })
+    )
+    const paged = pagedClient([stuck, [directoryRow("should-not-load")]])
+    mocks.createClient.mockResolvedValue(paged.client)
+
+    const rows = await fetchEmployeeDirectoryRows()
+
+    expect(rows).toHaveLength(1000)
     expect(paged.calls).toHaveLength(1)
   })
 
@@ -117,13 +139,15 @@ describe("fetchEmployeeDirectoryRows", () => {
     const request = {
       select: vi.fn(),
       order: vi.fn(),
-      range: vi.fn(async () => ({
+      gt: vi.fn(),
+      limit: vi.fn(async () => ({
         data: null,
         error: { message: "canceling statement due to statement timeout" },
       })),
     }
     request.select.mockReturnValue(request)
     request.order.mockReturnValue(request)
+    request.gt.mockReturnValue(request)
     mocks.createClient.mockResolvedValue({
       schema: () => ({ from: () => request }),
     })

@@ -7,6 +7,9 @@
 --
 -- Run with: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f docs/employee-directory/ROLLBACK.sql
 -- Then revert the application commit that calls data.refresh_employee_latest_context.
+-- The script also deletes supabase_migrations.schema_migrations version
+-- 202612040005, so the next `supabase db push --linked --include-all` can
+-- proceed after that file is gone. Merge the revert before the next deploy.
 
 begin;
 
@@ -74,5 +77,17 @@ drop function if exists data.refresh_employee_latest_context();
 drop function if exists app_private.refresh_employee_latest_context();
 drop function if exists app_private.payload_first_text(jsonb, text[]);
 drop table if exists raw.employee_latest_context;
+
+-- The migration file ships with the app change. Reverting that commit removes
+-- the file while this version is still recorded. The next
+-- `supabase db push --linked --include-all` then stops. Delete the history
+-- row in this same transaction. Skip databases that have no Supabase history.
+do $$
+begin
+  if pg_catalog.to_regclass('supabase_migrations.schema_migrations') is not null then
+    delete from supabase_migrations.schema_migrations
+    where version = '202612040005';
+  end if;
+end $$;
 
 commit;

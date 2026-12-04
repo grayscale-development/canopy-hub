@@ -149,7 +149,13 @@ describe("employee latest context", () => {
         ('e-tie', 'Tie', null, 'tie@example.com', 'Underwriter', null, '2026-02-01'),
         ('e-whit', 'Whit', 'Whit Field', 'whit@example.com', 'Processor', null, '2026-02-01'),
         ('e-num', 'Num', 'Num Phone', 'num@example.com', 'Closer', '{"Mobile Phone":555,"Phone Number":"555-0101"}'::jsonb, '2026-02-01'),
-        ('e-nulls', 'Nulls', 'Null Context', 'nulls@example.com', 'Funder', null, '2026-02-01');
+        ('e-nulls', 'Nulls', 'Null Context', 'nulls@example.com', 'Funder', null, '2026-02-01'),
+        ('e-pad', 'Pad', 'Pad Trim', 'pad@example.com', null, jsonb_build_object(
+          'Job Title', chr(10),
+          'Title', 'Manager',
+          'Mobile Phone', chr(160),
+          'Phone', '555-0111'
+        ), '2026-02-01');
       insert into raw.production_data (
         external_row_key, division_id, branch_id, loan_officer_id, processor_id,
         underwriter_id, closer_id, funder_id, funded_date, closed_date, last_synced_at
@@ -224,6 +230,7 @@ describe("employee latest context", () => {
     expect(body).not.toContain("truncate")
     expect(body).toContain("on conflict")
     expect(body).toContain("delete from raw.employee_latest_context")
+    expect(body).toContain("pg_advisory_xact_lock")
 
     const before = await db.query<{
       user_id: string
@@ -306,7 +313,7 @@ describe("employee latest context", () => {
     }>(`
       select user_id, data.employee_directory_payload_fields(v) as fields
       from data.employee_directory_rows v
-      where user_id in ('Grace', 'Num', 'Ada')
+      where user_id in ('Grace', 'Num', 'Ada', 'Pad')
       order by user_id
     `)
     expect(result.rows).toEqual([
@@ -331,7 +338,26 @@ describe("employee latest context", () => {
           mobile_phone: "555-0101",
         },
       },
+      {
+        user_id: "Pad",
+        fields: {
+          job_title: "Manager",
+          mobile_phone: "555-0111",
+        },
+      },
     ])
+
+    const asAuthenticated = await asRole<{ fields: Record<string, string> }>(
+      "authenticated",
+      `select data.employee_directory_payload_fields(v) as fields
+       from data.employee_directory_rows v
+       where user_id = 'Pad'`,
+      "11111111-1111-4111-8111-111111111111"
+    )
+    expect(asAuthenticated.rows[0].fields).toEqual({
+      job_title: "Manager",
+      mobile_phone: "555-0111",
+    })
   })
 
   it("lets service_role refresh and blocks anon and authenticated writes", async () => {
@@ -394,5 +420,32 @@ describe("employee latest context", () => {
       `select count(*)::integer as count from raw.employee_latest_context`
     )
     expect(stillThere.rows[0].count).toBeGreaterThan(0)
+  })
+
+  it("clears the migration history row when the rollback script runs", async () => {
+    await db.exec(`
+      create schema if not exists supabase_migrations;
+      create table if not exists supabase_migrations.schema_migrations (
+        version text primary key
+      );
+      insert into supabase_migrations.schema_migrations (version)
+      values ('202612040005')
+      on conflict (version) do nothing;
+    `)
+    await db.exec(readRepo("docs/employee-directory/ROLLBACK.sql"))
+    const history = await db.query<{ count: number }>(
+      `select count(*)::integer as count
+       from supabase_migrations.schema_migrations
+       where version = '202612040005'`
+    )
+    expect(history.rows[0].count).toBe(0)
+    const restored = await db.query<{ count: number }>(
+      `select count(*)::integer as count from data.employee_directory_rows`
+    )
+    expect(restored.rows[0].count).toBeGreaterThan(0)
+    const dropped = await db.query<{ present: string | null }>(
+      `select to_regclass('raw.employee_latest_context')::text as present`
+    )
+    expect(dropped.rows[0].present).toBeNull()
   })
 })

@@ -1815,15 +1815,21 @@ export async function fetchEmployeeDirectoryRows(): Promise<
 > {
   const supabase = await createSupabaseServerClient()
   const rows: EmployeeDirectoryResultViewRow[] = []
-  let from = 0
+  let afterUserId: string | null = null
 
+  // Keyset on user_id. Offset pages skip or repeat a person when a row is
+  // inserted or deleted between the two requests. A person inserted at or
+  // below the cursor can be absent for this one load.
   while (true) {
-    const { data, error } = await supabase
+    const request = supabase
       .schema("data")
       .from("employee_directory_rows")
       .select(EMPLOYEE_DIRECTORY_SELECT)
       .order("user_id", { ascending: true })
-      .range(from, from + EMPLOYEE_DIRECTORY_PAGE_SIZE - 1)
+    const pageQuery = afterUserId
+      ? request.gt("user_id", afterUserId)
+      : request
+    const { data, error } = await pageQuery.limit(EMPLOYEE_DIRECTORY_PAGE_SIZE)
 
     if (error) {
       throw new Error(error.message)
@@ -1834,7 +1840,11 @@ export async function fetchEmployeeDirectoryRows(): Promise<
     if (page.length < EMPLOYEE_DIRECTORY_PAGE_SIZE) {
       break
     }
-    from += EMPLOYEE_DIRECTORY_PAGE_SIZE
+    const nextUserId = page[page.length - 1]?.user_id
+    if (!nextUserId || nextUserId === afterUserId) {
+      break
+    }
+    afterUserId = nextUserId
   }
 
   return rows

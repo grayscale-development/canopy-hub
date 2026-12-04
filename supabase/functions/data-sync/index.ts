@@ -973,6 +973,20 @@ Deno.serve(async (req) => {
       }
     }
 
+    if (!shouldContinue) {
+      await queueHandoff.handoffIfTerminal({
+        status,
+        queue,
+        runId,
+        fromSourceKey: source.source_key,
+        reason: status === "partial" ? "partial" : "success",
+      });
+    }
+
+    // After the chain hand-off. On Edge, waitUntil keeps this off the
+    // response. The await fallback is only for a runtime without waitUntil,
+    // and it must not run before the next source is posted. The department
+    // snapshot refresh above is unchanged and still starts before the hand-off.
     if (!shouldContinue && source.source_key === "production_data" && status === "success") {
       const employeeContextRefresh = refreshEmployeeLatestContextAfterSync({
         sourceKey: source.source_key,
@@ -1003,16 +1017,6 @@ Deno.serve(async (req) => {
       } else {
         await employeeContextRefresh;
       }
-    }
-
-    if (!shouldContinue) {
-      await queueHandoff.handoffIfTerminal({
-        status,
-        queue,
-        runId,
-        fromSourceKey: source.source_key,
-        reason: status === "partial" ? "partial" : "success",
-      });
     }
 
     log("info", "data-sync completed", {
