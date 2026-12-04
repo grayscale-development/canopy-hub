@@ -1,25 +1,15 @@
 import { timingSafeEqual } from "node:crypto"
-import { readFile } from "node:fs/promises"
-import path from "node:path"
 
 import { NextResponse, type NextRequest } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
-import { createSupabaseServerClient } from "@/lib/supabase/server"
+import { readWikiSelftestFixture } from "@/lib/wiki-selftest-fixture"
 import {
   clipWikiExtractError,
   extractWikiPdfDocument,
 } from "@/lib/wiki-extract"
-import { WIKI_MANAGE_PERMISSION } from "@/lib/wiki"
 
 export const runtime = "nodejs"
 export const maxDuration = 60
-
-const FIXTURE = path.join(
-  process.cwd(),
-  "tests/fixtures/wiki-samples/it-password-reset-doc.pdf"
-)
 
 function cronAuthorized(request: Request) {
   const secret = process.env.CRON_SECRET
@@ -33,34 +23,35 @@ function cronAuthorized(request: Request) {
   return timingSafeEqual(expected, actual)
 }
 
-async function adminAuthorized() {
+// Session helpers are loaded only when this runs. A preview request must not
+// evaluate the Supabase client, which throws when its env is unset.
+async function wikiManageAuthorized() {
+  const { createSupabaseServerClient } = await import("@/lib/supabase/server")
+  const { userHasPermissionCode } = await import("@/lib/permissions")
+  const { WIKI_MANAGE_PERMISSION } = await import("@/lib/wiki")
   const supabase = await createSupabaseServerClient()
   const {
     data: { user },
   } = await supabase.auth.getUser()
   if (!user) return false
-  const [beta, manage] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
-  return beta && manage
+  return userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 }
 
 export async function GET(request: NextRequest) {
-  if (!cronAuthorized(request) && !(await adminAuthorized())) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  // Previews sit behind Vercel Authentication. Production and a local
+  // process (VERCEL_ENV unset) keep the bearer or a wiki.manage session.
+  if (process.env.VERCEL_ENV !== "preview") {
+    if (!cronAuthorized(request) && !(await wikiManageAuthorized())) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    }
   }
 
   try {
-    const bytes = await readFile(FIXTURE)
+    const bytes = Uint8Array.from(await readWikiSelftestFixture())
     const file = new File([bytes], "it-password-reset-doc.pdf", {
       type: "application/pdf",
     })

@@ -261,6 +261,18 @@ export async function POST(
       })
       if (action === "extract") {
         extractedText = await extractWikiDocumentText(file)
+        if (!extractedText.trim() && asset.extracted_text?.trim()) {
+          return NextResponse.json(
+            {
+              ok: false,
+              error: "PDF text extraction returned no text.",
+              asset,
+              extractedText: asset.extracted_text,
+              extractError: "PDF text extraction returned no text.",
+            },
+            { status: 500 }
+          )
+        }
         extractError = null
       } else {
         extractedText = await extractWikiVideoText(file)
@@ -277,9 +289,22 @@ export async function POST(
         return NextResponse.json({ error: message }, { status: 400 })
       }
 
+      console.error("Wiki document extraction failed", message)
+      if (asset.extracted_text?.trim()) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: message,
+            asset,
+            extractedText: asset.extracted_text,
+            extractError: message,
+          },
+          { status: 500 }
+        )
+      }
+
       extractedText = ""
       extractError = message
-      console.error("Wiki document extraction failed", message)
     }
 
     const { data: updatedAsset, error: updateError } = await supabase

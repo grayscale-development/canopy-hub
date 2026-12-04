@@ -6,6 +6,7 @@ import {
   cleanWikiPdfPageText,
   extractWikiDocumentText,
   extractWikiPdfDocument,
+  installPdfDomMatrix,
 } from "@/lib/wiki-extract"
 import {
   createWikiImportDraft,
@@ -104,6 +105,20 @@ function createDocxFile() {
     }
   )
 }
+
+describe("installPdfDomMatrix", () => {
+  it("assigns DOMMatrix only when the target does not have one", () => {
+    const existing = class Existing {}
+    const target: { DOMMatrix?: unknown } = { DOMMatrix: existing }
+    installPdfDomMatrix(target as { DOMMatrix?: typeof globalThis.DOMMatrix })
+    expect(target.DOMMatrix).toBe(existing)
+
+    const empty: { DOMMatrix?: unknown } = {}
+    installPdfDomMatrix(empty as { DOMMatrix?: typeof globalThis.DOMMatrix })
+    expect(empty.DOMMatrix).toBeTypeOf("function")
+    expect(empty.DOMMatrix).not.toBe(existing)
+  })
+})
 
 describe("extractWikiDocumentText", () => {
   it("keeps page layout while removing repeated PDF furniture", () => {

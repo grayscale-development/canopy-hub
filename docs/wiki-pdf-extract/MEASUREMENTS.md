@@ -33,7 +33,7 @@ Built output, `pnpm build` then `node scripts/smoke-wiki-extract.mjs` (`next sta
 | ok | true |
 | chars | 502 |
 | pages | 1 |
-| ms | 78 |
+| ms | 79 |
 | extractor | `pdf-parse` |
 | preview | `IT Support: Password Reset Guide` … length ≤ 80, contains `Password Reset` |
 
@@ -52,6 +52,20 @@ The post-fix trace still names external module `pdf-parse-e937620d5720ba7a`. Acr
 | Reindex script without `CANOPY_REINDEX_WIKI_PDFS=1` | Exit 1: `Refusing to run.` No Supabase client was created. |
 
 `pnpm test:functions` was not run. `supabase/functions` was not edited.
+
+## Second review
+
+Re-ran on 2026-12-04 after the review fixes. Extraction of the password-reset fixture is unchanged: 502 characters, 1 page. The built self-test, with `VERCEL_ENV=production` and the smoke bearer, returned `ms` 79. Preview mode is covered by vitest, not by this smoke process.
+
+| Command | Result |
+| --- | --- |
+| `pnpm lint` | Exit 0. 0 errors, 16 warnings, all in files this change did not touch. |
+| `pnpm typecheck` | Exit 0 |
+| `pnpm test` | 128 files, 869 tests, all passed |
+| `pnpm build` | Exit 0. Route list includes `/api/wiki/extract/selftest`. |
+| `node scripts/smoke-wiki-extract.mjs` | Exit 0. `chars` 502, `pages` 1, `ms` 79, preview starts `IT Support: Password Reset Guide`. |
+
+`pnpm test:functions` was not run. No function file changed.
 
 ## Backfill estimate
 

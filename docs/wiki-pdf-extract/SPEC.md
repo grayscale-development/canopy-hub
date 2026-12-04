@@ -68,7 +68,7 @@ The password-reset sample starts `IT Support: Password Reset Guide`. On Node, pd
 
 ### Extractor
 
-Vendor `geometry.js` as `lib/pdf-dom-matrix.cjs` (MIT, Jarek Foksa geometry-polyfill, the same file `@napi-rs/canvas` 0.1.80 already ships). `lib/wiki-extract.ts` assigns `globalThis.DOMMatrix` from that module when the global is missing, and only then calls `import("pdf-parse")`.
+Vendor `geometry.js` as `lib/pdf-dom-matrix.cjs` (MIT, Jarek Foksa geometry-polyfill, the same file `@napi-rs/canvas` 0.1.80 already ships). The file starts with both permission notices: geometry-polyfill Copyright (c) 2018 Jarek Foksa, and `@napi-rs/canvas` Copyright (c) 2020 lynweklm@gmail.com. `lib/wiki-extract.ts` assigns `globalThis.DOMMatrix` from that module when the global is missing, and only then calls `import("pdf-parse")`.
 
 No new dependency. `pnpm audit --prod` stays on the current tree. No Skia binary is required for text. Where the darwin or linux binary does load (local Node, CI ubuntu), `getImage` still runs and the existing PDF import tests keep their images. Where it does not load, image extraction logs and continues, which it already does.
 
@@ -84,7 +84,7 @@ No new dependency. `pnpm audit --prod` stays on the current tree. No Skia binary
 - A string and empty text stores that message. `status` stays `active`, so the filename fallback remains searchable.
 - Omitted, and empty text, leaves `error_message` unchanged. `POST /api/wiki/reindex` and Settings → Milo reindex do not re-download PDFs, so they must not wipe a recorded failure.
 
-Upload and `POST /api/wiki/assets/[assetId]` `action: "extract"` pass the clipped error into `indexWikiAsset`. The extract action indexes after it saves text, which it does not do today, so the route that fails in production updates the knowledge row. The filename metadata is still the chunk body when text is empty.
+Upload and a first `POST /api/wiki/assets/[assetId]` `action: "extract"` pass the clipped error into `indexWikiAsset`. The extract action indexes after it saves text, which it does not do today, so the route that fails in production updates the knowledge row. The filename metadata is still the chunk body when text is empty. If that asset already has extracted text, a throw or an empty parse does not clear `wiki_assets.extracted_text` and does not reindex, so the existing chunks stay. The response is HTTP 500. The editor still calls `index` afterwards; that omits `extractError`, and a matching content hash keeps the chunks.
 
 No new column. `knowledge_sources.error_message` is already nullable text. `wiki_assets` does not get a twin column: Milo reads `knowledge_sources`, and every asset `select(...)` list would have to grow for a field the index row already holds. There is no migration. `supabase/migrations/202612040004_knowledge_source_extract_error.sql` is intentionally not added. `deploy.yml` `supabase db push` on merge therefore has nothing new from this branch.
 
@@ -96,7 +96,7 @@ No new column. `knowledge_sources.error_message` is already nullable text. `wiki
 2. Starts `next start` on port 35442 with `NODE_OPTIONS=--require scripts/block-canvas.cjs` and `CRON_SECRET=smoke-cron-secret`.
 3. `GET /api/wiki/extract/selftest` with that bearer.
 4. Asserts `ok`, `chars >= 400`, `pages >= 1`, `ms < 5000`, and `preview` contains `Password Reset`.
-5. Stops the server.
+5. Stops the server. The `next start` process is its own process group. The script sends `SIGTERM`, waits, then `SIGKILL`, and exits with the result. Each poll aborts after 15 seconds so a stalled socket cannot sit past the 90 second deadline. The server is started with `VERCEL_ENV=production` so the bearer path is the one under test.
 
 The Build job in `.github/workflows/test.yml` runs the script after `pnpm build`. Ports 3000–3003 are not used.
 
@@ -106,12 +106,12 @@ Vitest covers `extractWikiDocumentText` on `it-password-reset-doc.pdf` (phrase `
 
 `GET /api/wiki/extract/selftest` reads the same fixture and returns `{ ok, chars, pages, ms, extractor, preview }`. `preview` is at most 80 characters. `extractor` is `pdf-parse`. No other file contents.
 
-Auth, either one:
+Auth depends on `VERCEL_ENV`:
 
-- `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual` to the same header shape as `/api/wiki/alerts/scan`. A missing secret or a length mismatch is 401.
-- Or a signed-in user who passes the same gate as `POST /api/wiki/reindex`: `beta.1` and `wiki.manage`.
+- `preview`: the request is unauthenticated. Vercel Authentication already fronts preview deployments. The handler does not open Supabase and does not read user data.
+- `production`, and a local process where `VERCEL_ENV` is unset: `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`. A missing secret or a length mismatch is not a match. Or a signed-in user with `wiki.manage`, the same non-beta code the wiki admin actions use. The session helpers are imported only on this branch, so a preview request never evaluates the Supabase client.
 
-The cron path does not open Supabase. `outputFileTracingIncludes` for `/api/wiki/extract/selftest` includes `./tests/fixtures/wiki-samples/it-password-reset-doc.pdf`.
+The cron path and the preview path do not open Supabase. The route does not mention `beta.1`. `outputFileTracingIncludes` for `/api/wiki/extract/selftest` includes `./tests/fixtures/wiki-samples/it-password-reset-doc.pdf`. The handler looks for that path from `process.cwd()` and from the module URL, walking parent directories, and otherwise uses an embedded copy of the same PDF.
 
 ### Re-extract after deploy
 
@@ -120,11 +120,11 @@ The cron path does not open Supabase. `outputFileTracingIncludes` for `/api/wiki
 For each active `wiki_assets` document that is a PDF, ordered by `created_at`, `id`, in pages of 1000:
 
 1. Download the object with the service role.
-2. Extract text.
+2. Extract text. An empty parse of a row that already has text is a failure and stops here.
 3. Update `extracted_text`.
-4. `indexWikiAsset`, which deletes and reinserts that source's chunks when the content hash changes.
+4. `indexWikiAsset`, which deletes and reinserts that source's chunks when the content hash changes. A row that already has text is not indexed when this step throws.
 
-Re-running is safe. A source whose text did not change keeps its chunks. Success clears `error_message`. A thrown extract stores the clipped message and still indexes the filename line.
+Re-running is safe. A source whose text did not change keeps its chunks. Success clears `error_message`. A thrown extract, or a parse that returns no text, leaves a row that already has text untouched, including its chunks. A thrown extract on a row with no stored text stores the clipped message and still indexes the filename line. An index write that throws after the text was saved does not replace those chunks with the filename line, and a second failure does not abort the rest of the pool. Archived assets are not selected.
 
 This session does not run the script against any database.
 
@@ -155,7 +155,7 @@ Vercel deploys the app. New uploads and the extract action index PDF body text. 
 
 After deploy, an operator runs `scripts/reindex-wiki-pdfs.ts` with `CANOPY_REINDEX_WIKI_PDFS=1` and the production service role. That backfills the 195 PDFs. It is not part of the deploy workflow.
 
-The parent checks the preview with `GET /api/wiki/extract/selftest` and `CRON_SECRET`. This session does not push or deploy.
+The parent checks a Vercel preview with `GET /api/wiki/extract/selftest` and no bearer. `CRON_SECRET` is not set on that preview. Production still requires the bearer or a `wiki.manage` session. This session does not push or deploy.
 
 ## Rollback
 

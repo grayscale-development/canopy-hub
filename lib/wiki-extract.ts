@@ -6,9 +6,15 @@ import { DOMMatrix as PdfDomMatrix } from "./pdf-dom-matrix.cjs"
 // pdfjs-dist evaluates `new DOMMatrix()` while pdf-parse loads. The native
 // canvas package that normally installs that global is not in the Vercel
 // function trace. Text extraction only needs the matrix type.
-if (typeof globalThis.DOMMatrix === "undefined") {
-  globalThis.DOMMatrix = PdfDomMatrix as unknown as typeof globalThis.DOMMatrix
+export function installPdfDomMatrix(target: {
+  DOMMatrix?: typeof globalThis.DOMMatrix
+} = globalThis) {
+  if (typeof target.DOMMatrix === "undefined") {
+    target.DOMMatrix = PdfDomMatrix as unknown as typeof globalThis.DOMMatrix
+  }
 }
+
+installPdfDomMatrix()
 
 export function clipWikiExtractError(error: unknown) {
   const raw =

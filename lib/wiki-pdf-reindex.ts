@@ -50,6 +50,7 @@ export async function reindexWikiPdfs(supabase: SupabaseWikiClient) {
     const { data, error } = await supabase
       .from("wiki_assets")
       .select(ASSET_COLUMNS)
+      .eq("status", "active")
       .order("created_at", { ascending: true })
       .order("id", { ascending: true })
       .range(start, start + 999)
@@ -79,6 +80,7 @@ export async function reindexWikiPdfs(supabase: SupabaseWikiClient) {
       pagePath,
       isPagePublished,
     }
+    let savedText: string | null | undefined
     try {
       const { data, error } = await supabase.storage
         .from(asset.storage_bucket)
@@ -90,12 +92,16 @@ export async function reindexWikiPdfs(supabase: SupabaseWikiClient) {
         type: asset.mime_type || "application/pdf",
       })
       const text = (await extractWikiDocumentText(file)).trim()
+      if (!text && asset.extracted_text?.trim()) {
+        throw new Error("PDF text extraction returned no text.")
+      }
       const extractedText = text || null
       const { error: updateError } = await supabase
         .from("wiki_assets")
         .update({ extracted_text: extractedText })
         .eq("id", asset.id)
       if (updateError) throw new Error(updateError.message)
+      savedText = extractedText
       await indexWikiAsset({
         ...indexBase,
         asset: { ...asset, extracted_text: extractedText },
@@ -105,12 +111,17 @@ export async function reindexWikiPdfs(supabase: SupabaseWikiClient) {
     } catch (error) {
       failed += 1
       if (failedIds.length < 50) failedIds.push(asset.id)
-      if (!asset.extracted_text?.trim()) {
+      // The body is already stored. Indexing the old empty asset would
+      // replace those chunks with the filename line.
+      if (savedText !== undefined || asset.extracted_text?.trim()) return
+      try {
         await indexWikiAsset({
           ...indexBase,
           asset,
           extractError: clipWikiExtractError(error),
         })
+      } catch {
+        // The id is already in failedIds. Keep the rest of the pool running.
       }
     }
   })

@@ -1223,6 +1223,14 @@ describe("wiki AI orchestration", () => {
       extractError: null,
     })
     expect(sources[1]).toMatchObject({ error_message: null })
+
+    await indexWikiAsset({
+      supabase: supabase as never,
+      asset: asset as never,
+      pageTitle: "IT",
+      pagePath: "1/2",
+    })
+    expect(sources[2]).not.toHaveProperty("error_message")
   })
 
   it("retries an interrupted reindex and embeds heading chunks on save", async () => {
