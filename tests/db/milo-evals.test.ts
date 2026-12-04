@@ -85,25 +85,26 @@ evalDescribe("Milo golden retrieval evaluation", () => {
         })
         check(created.error)
         userIds.push(created.data.user!.id)
-        const codes =
-          role === "manager" ? ["beta.1", "wiki.manage"] : ["beta.1"]
-        const permissions = await admin
-          .from("permissions")
-          .select("id,code")
-          .in("code", codes)
-        check(permissions.error)
-        if (permissions.data?.length !== codes.length)
-          throw new Error("Missing eval permissions; run the local DB seed")
-        check(
-          (
-            await admin.from("user_permissions").insert(
-              permissions.data.map((permission) => ({
-                user_id: created.data.user!.id,
-                permission_id: permission.id,
-              }))
-            )
-          ).error
-        )
+        const codes = role === "manager" ? ["wiki.manage"] : []
+        if (codes.length) {
+          const permissions = await admin
+            .from("permissions")
+            .select("id,code")
+            .in("code", codes)
+          check(permissions.error)
+          if (permissions.data?.length !== codes.length)
+            throw new Error("Missing eval permissions; run the local DB seed")
+          check(
+            (
+              await admin.from("user_permissions").insert(
+                permissions.data.map((permission) => ({
+                  user_id: created.data.user!.id,
+                  permission_id: permission.id,
+                }))
+              )
+            ).error
+          )
+        }
         const client = createClient(url!, anon, {
           auth: { persistSession: false },
         })

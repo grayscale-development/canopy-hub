@@ -205,11 +205,26 @@ describe("wiki tag search", () => {
       expect.objectContaining({ title: "Missing" })
     )
   })
-  it("does not expose wiki tags without wiki access", async () => {
+  it("includes wiki tags for a signed-in user with no extra permission", async () => {
     state.canAccess = false
     const response = await GET(
       new NextRequest("http://localhost/api/wiki/search?q=closing")
     )
-    expect((await response.json()).results).toEqual([])
+    expect((await response.json()).results).toEqual([
+      expect.objectContaining({
+        title: "Closing",
+        snippet: "Global",
+        url: "/wiki/tags?tag=Closing#tag-closing",
+      }),
+      expect.objectContaining({
+        title: "Closing",
+        snippet: "Operations",
+        url: "/wiki/tags?tag=Closing&section=visible#tag-closing-visible",
+      }),
+      expect.objectContaining({
+        title: "Settlement",
+        snippet: "Global · similar meaning",
+      }),
+    ])
   })
 })
