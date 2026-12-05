@@ -4,7 +4,7 @@ The home chart reads stored month totals instead of aggregating `raw.production_
 
 Migration: `supabase/migrations/202612040008_canopy_production_monthly.sql`.
 
-This change does not bump the app version. It does not vacuum, reindex, or prune. It does not change `raw.production_data` policies or the current-month summary queries. It does not change `fetchCanopyProductionSeries()` or the select list `month_key, label, funded_count, funded_volume`.
+This ships as Canopy Hub 2.2.6, alone on top of 2.2.5. Migration `202612040008`. `data-sync` must be deployed with it. It does not vacuum, reindex, or prune. It does not change `raw.production_data` policies or the current-month summary queries. It does not change `fetchCanopyProductionSeries()` or the select list `month_key, label, funded_count, funded_volume`.
 
 ## Problem
 
@@ -38,13 +38,15 @@ RLS is enabled. Authenticated may select when `(select auth.uid()) is not null`.
 
 `app_private.refresh_canopy_production_monthly()` is `security definer`, `search_path = ''`. It rebuilds the last 13 months (`current_date` truncated to the month, minus 12 months, through the start of next month). Bounds are cast to `date` so both sides of the `funded_date` comparison are `date`. The window uses `current_date`, the same clock as the old view, not `America/Denver`.
 
-The rebuild is one statement: aggregate into `next_rows`, upsert those months, delete months that are no longer in that set. Readers see the previous rows or the new rows, not an empty table. A scan error fails the statement and leaves the last good rows. The function sets `statement_timeout` locally to 120s. On PostgreSQL 15 that does not extend the authenticator's 8s timer. The indexed aggregate is what fits under that timer. The migration calls the function once before it replaces the view.
+The rebuild is one statement: aggregate into `next_rows`, upsert those months, delete months that are no longer in that set. Readers see the previous rows or the new rows, not an empty table. A scan error fails the statement and leaves the last good rows. A data-modifying CTE runs to completion whether or not a later clause reads it, so the statement has no extra guard. A successful refresh that sees no funded rows deletes the stored months. The view then shows 12 zeros, the same result as the old live view. The function sets `statement_timeout` locally to 120s. On PostgreSQL 15 that does not extend the authenticator's 8s timer. The indexed aggregate is what fits under that timer, and the sync hook retries a statement timeout once. The migration calls the function once before it replaces the view.
 
 `data.refresh_canopy_production_monthly()` is the `security invoker` wrapper `data-sync` calls. Execute is `service_role` only.
 
 `data.canopy_production_last_12_months` stays `security_invoker`. It still generates 12 months from `current_date` (this month and the 11 before it), left joins the snapshot, and zero-fills a missing month. Columns, `to_char` formats (`YYYY-MM`, `Mon YYYY`), and `order by month_start` are unchanged. Grants stay `authenticated` and `service_role`.
 
-`supabase/functions/data-sync` calls the wrapper at the end of a successful `production_data` sync, beside `refreshDepartmentSnapshots`. Failed, partial, and running syncs do not refresh. A refresh error is logged and may insert a `refresh_failed` hub alert. It does not change the sync status and does not skip the department snapshot refresh.
+`supabase/functions/data-sync` schedules two refreshes from independent gates after a terminal success, before the queue handoff. Department snapshots run when the source is in `DASHBOARD_SNAPSHOT_SOURCES` and the status is success. The canopy refresh runs when `shouldRefreshCanopyProduction` is true (`production_data` and `success`, and the run is not a continuation), including when that source is not in the dashboard set. `syncRefreshTasks` returns both, one, or neither. When any run, they share one `Promise.all` and one `waitUntil` (or `await` when `waitUntil` is missing). A canopy failure does not skip the department refresh, and the reverse. Failed and partial syncs still take the existing `sync_failed` alert path and do not refresh.
+
+`refreshCanopyProductionMonthly` wraps `rpc("refresh_canopy_production_monthly")` in `retryOnceOnTimeout`, the same pattern as the department snapshot refresh and the employee-context refresh. The callback returns the original PostgREST error (`message` and `code`) so `isStatementTimeout` can see `57014`. A second timeout is logged and may insert a `refresh_failed` hub alert. It does not change the sync status. The employee-context refresh from 2.2.5 stays after the queue handoff and is unchanged.
 
 ## Rollback
 
@@ -52,15 +54,17 @@ Runnable script: `docs/canopy-production-monthly/ROLLBACK.sql`.
 
 1. `create or replace view` with the previous definition, verbatim.
 2. Set `security_invoker` and grant select to `authenticated` and `service_role` again (the grants from `202610130001_security_hardening.sql`). `create or replace` keeps the view body exact; those two statements put the privileges back if the replace cleared them.
-3. Drop `data.refresh_canopy_production_monthly()`, `app_private.refresh_canopy_production_monthly()`, and `data.canopy_production_monthly`.
+3. Clear the view comment (`comment on view data.canopy_production_last_12_months is null`). Earlier migrations did not set one.
+4. Drop `data.refresh_canopy_production_monthly()`, `app_private.refresh_canopy_production_monthly()`, and `data.canopy_production_monthly`.
 
 `raw.production_data` is not modified. Reverting this pull request before the migration is applied is a complete rollback. `vercel rollback` does nothing until the commit has been deployed. After deploy, the view columns are unchanged, so either the SQL rollback or an app rollback can land on its own.
 
 ## Verification in this change
 
-- PGlite: the new view matches the old definition row for row, including a month with no fundings and rows on the month boundary. The 13th stored month is not in the view. Refresh is idempotent. A forced write failure leaves the previous row. Anon cannot select or refresh. Authenticated can select the view and the table and cannot write or refresh. `service_role` can refresh.
-- Deno: the sync helper runs only for `production_data` with status `success`, and a refresh or alert failure does not reject.
-- Throwaway Postgres (not the shared local stack): `EXPLAIN (ANALYZE, BUFFERS)` of `select month_key, label, funded_count, funded_volume from data.canopy_production_last_12_months` as `authenticated`, 20 runs before and after. Results are in `MEASUREMENTS.md`.
+- PGlite: the new view matches the old definition row for row, including a month with no fundings and rows on the month boundary. The 13th stored month is not in the view. Refresh is idempotent. A forced write failure leaves the previous row. A successful refresh with no funded rows leaves 12 zero months. Anon cannot select or refresh. Authenticated can select the view and the table and cannot write or refresh, and cannot execute `app_private.refresh_canopy_production_monthly()`. `service_role` can refresh. That private function's `pg_proc.proconfig` contains `search_path=`. `ROLLBACK.sql`, run on a copy of the fixture, restores the old 12-row view, drops the table and both functions, and clears the view comment.
+- Deno: `syncRefreshTasks` returns the canopy refresh for a successful `production_data` sync even when that source is absent from the dashboard set. The helper retries a `57014` result once and does not alert when the retry works. A second timeout is logged and alerted and does not reject. A non-timeout error is not retried. A thrown refresh or alert failure does not reject. These tests do not read files.
+- Vitest reads `data-sync` and checks that the canopy call sits in the `syncRefreshTasks` block, outside `DASHBOARD_SNAPSHOT_SOURCES.has`, and before the queue handoff. The employee-context refresh stays after that handoff.
+- Throwaway Postgres (not the shared local stack): `EXPLAIN (ANALYZE, BUFFERS)` of `select month_key, label, funded_count, funded_volume from data.canopy_production_last_12_months` as `authenticated`, 20 runs before and after, 64,092 rows. Before: p50 69.567 ms, p95 74.073 ms, 32,046 buffers. After: p50 0.150 ms, p95 0.162 ms, 4 buffers. The same numbers are in `MEASUREMENTS.md`. A read-only production totals check on 4 Dec 2026 (6:01 PM America/Phoenix) found zero differences for all 12 months.
 
 ## Post-merge verification
 

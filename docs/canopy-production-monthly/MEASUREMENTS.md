@@ -1,6 +1,6 @@
 # Measurements
 
-Production numbers are from the 4 Dec 2026 finding. This work did not reconnect to production or staging.
+Production numbers are from the 4 Dec 2026 finding. The totals check below is a later read-only `SELECT` on production. This work did not write to production or staging.
 
 Throwaway numbers are from PostgreSQL 15.19 in Docker (`postgres:15`), container `p12mo-pg`, bound to `127.0.0.1:55448` only. `shared_buffers` was 256MB. The container was removed after the run. It was not the shared local Supabase stack, and it did not use ports 54321–54327.
 
@@ -94,6 +94,27 @@ The 12 months on this fixture (both definitions):
 | 2026-11 | Nov 2026 | 3096 | 4087339.20 |
 | 2026-12 | Dec 2026 | 516 | 681132.90 |
 
+## Prod read-only totals check (Dec 4 2026, 6:01 PM America/Phoenix)
+
+The current view and the same aggregate with `::date` bounds were compared on production for all 12 months. Zero differences. This was a `SELECT` only. No write.
+
+| month_key | funded_count | funded_volume |
+| --- | --- | --- |
+| 2026-01 | 651 | 217109924 |
+| 2026-02 | 830 | 298193102.39 |
+| 2026-03 | 1033 | 360009184.52 |
+| 2026-04 | 923 | 331437316.18 |
+| 2026-05 | 961 | 323318327.86 |
+| 2026-06 | 964 | 330213769 |
+| 2026-07 | 850 | 291503857 |
+| 2026-08 | 829 | 273950018.55 |
+| 2026-09 | 810 | 262853721.51 |
+| 2026-10 | 761 | 242933005.10 |
+| 2026-11 | 563 | 184759934.16 |
+| 2026-12 | 57 | 18504537 |
+
+Final throwaway timings, same run as the tables above (20 runs, throwaway PostgreSQL 15, 64,092 rows): before p50 69.567 ms, p95 74.073 ms, 32,046 buffers; after p50 0.150 ms, p95 0.162 ms, 4 buffers.
+
 ## Not measured here
 
-Twenty production page loads with no 5xx. That needs the migration and the `data-sync` deploy. It is listed as a post-merge check in `SPEC.md`. No hosted credentials were used. A local Next.js page load was not run: this worktree has no Supabase URL or keys, and the shared dev servers on ports 3000–3003 belong to other work.
+Twenty production page loads with no 5xx. That needs the migration and the `data-sync` deploy. It is listed as a post-merge check in `SPEC.md` and in `docs/releases/2.2.6-deploy.md`. A local Next.js page load was not run: this worktree has no Supabase URL or keys, and the shared dev servers on ports 3000–3003 belong to other work.
