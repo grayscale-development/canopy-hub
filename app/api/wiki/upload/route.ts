@@ -7,6 +7,7 @@ import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
+  clipWikiExtractError,
   extractWikiDocumentText,
   extractWikiVideoText,
 } from "@/lib/wiki-extract"
@@ -267,12 +268,15 @@ export async function POST(request: Request) {
   }
 
   let extractedText = ""
+  let extractError: string | null | undefined
   if (kind === "document") {
     try {
       extractedText = await extractWikiDocumentText(file)
+      extractError = null
     } catch (error) {
       extractedText = ""
-      console.error("Wiki document extraction failed", error)
+      extractError = clipWikiExtractError(error)
+      console.error("Wiki document extraction failed", extractError)
     }
   } else if (kind === "video" && !deferVideoProcessing) {
     try {
@@ -328,6 +332,7 @@ export async function POST(request: Request) {
       pageTitle: pageNode.title,
       pagePath,
       isPagePublished: isPublishedWikiBranch(nodes, pageNode),
+      extractError,
     })
   }
 

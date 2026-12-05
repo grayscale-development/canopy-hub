@@ -6,6 +6,7 @@ import {
   cleanWikiPdfPageText,
   extractWikiDocumentText,
   extractWikiPdfDocument,
+  installPdfDomMatrix,
 } from "@/lib/wiki-extract"
 import {
   createWikiImportDraft,
@@ -104,6 +105,20 @@ function createDocxFile() {
     }
   )
 }
+
+describe("installPdfDomMatrix", () => {
+  it("assigns DOMMatrix only when the target does not have one", () => {
+    const existing = class Existing {}
+    const target: { DOMMatrix?: unknown } = { DOMMatrix: existing }
+    installPdfDomMatrix(target as { DOMMatrix?: typeof globalThis.DOMMatrix })
+    expect(target.DOMMatrix).toBe(existing)
+
+    const empty: { DOMMatrix?: unknown } = {}
+    installPdfDomMatrix(empty as { DOMMatrix?: typeof globalThis.DOMMatrix })
+    expect(empty.DOMMatrix).toBeTypeOf("function")
+    expect(empty.DOMMatrix).not.toBe(existing)
+  })
+})
 
 describe("extractWikiDocumentText", () => {
   it("keeps page layout while removing repeated PDF furniture", () => {
@@ -307,6 +322,19 @@ describe("extractWikiDocumentText", () => {
     expect(fallback.markdown).toContain("Processor Training")
     expect(fallback.markdown).toContain("## Eligibility")
     expect(fallback.markdown).toContain("## Down payment assistance")
+  })
+
+  it("extracts searchable text from the password-reset PDF", async () => {
+    const text = await extractWikiDocumentText(
+      new File(
+        [await readFile("tests/fixtures/wiki-samples/it-password-reset-doc.pdf")],
+        "it-password-reset-doc.pdf",
+        { type: "application/pdf" }
+      )
+    )
+    expect(text.length).toBeGreaterThanOrEqual(400)
+    expect(text).toContain("Password Reset")
+    expect(text).toContain("When to use this guide")
   })
 
   it("extracts DOCX, plain text, and Markdown files", async () => {

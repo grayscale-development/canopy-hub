@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 vi.mock("@/lib/wiki-duplicates", async (original) => ({
@@ -15,6 +16,7 @@ import {
   alertPageHash,
   buildAlertRecommendationPrompt,
   closedPairUnchanged,
+  RECOMMENDATION_TIMEOUT_MS,
   scanWikiAlerts,
 } from "@/lib/wiki-alert-scan"
 
@@ -58,6 +60,7 @@ function scanClient(
           return query
         },
         lte: () => query,
+        or: () => query,
         in: () => query,
         order: () => query,
         range: () => query,
@@ -78,7 +81,14 @@ function scanClient(
           if (table === "wiki_alert_scan_state" && operation !== "read") {
             stateWrites.push(values)
             if (options.failState)
-              return { data: null, error: new Error("private database detail") }
+              return {
+                data: null,
+                error: {
+                  code: "42501",
+                  message: "permission denied for table wiki_alert_scan_state",
+                  details: "sb_secret_do_not_log",
+                },
+              }
             return { data: { singleton: true }, error: null }
           }
           return {
@@ -243,11 +253,11 @@ describe("alerts scan", () => {
         summary: "Recommended replacing a duplicated passage",
       },
     ])
-    expect(stateWrites).toEqual([
-      {
-        last_page_updated_at: "2026-11-01T00:00:00Z",
-      },
-    ])
+    expect(stateWrites.at(-1)).toMatchObject({
+      last_page_updated_at: "2026-11-01T00:00:00Z",
+      run_started_at: null,
+    })
+    expect(stateWrites.at(-1)).not.toHaveProperty("last_success_at")
   })
 
   it("advances past an ineligible page while scanning other pages", async () => {
@@ -262,7 +272,9 @@ describe("alerts scan", () => {
       skippedCount: 1,
     })
     expect(alerts).toHaveLength(1)
-    expect(stateWrites[0].last_page_updated_at).toBe("2026-11-02T00:00:00Z")
+    expect(stateWrites.at(-1)?.last_page_updated_at).toBe(
+      "2026-11-02T00:00:00Z"
+    )
   })
 
   it("returns the work done if the state write fails without logging database details", async () => {
@@ -278,11 +290,112 @@ describe("alerts scan", () => {
     })
     expect(alerts).toHaveLength(1)
     expect(log).toHaveBeenCalledWith(
+      "Wiki alerts scan state could not be saved",
+      {
+        code: "42501",
+        message: "permission denied for table wiki_alert_scan_state",
+      }
+    )
+    expect(JSON.stringify(log.mock.calls)).not.toContain("sb_secret_do_not_log")
+  })
+
+  function postgrestLeaseClient(patch: { status: number; body: string }) {
+    const calls: { method: string; or: string | null }[] = []
+    const secret = "sb_secret_do_not_log"
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const url = new URL(
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url
+      )
+      const method = init?.method ?? "GET"
+      calls.push({ method, or: url.searchParams.get("or") })
+      if (!url.pathname.endsWith("/wiki_alert_scan_state"))
+        throw new Error(`unexpected ${method} ${url.pathname}`)
+      if (method === "GET")
+        return Response.json([
+          {
+            last_page_updated_at: null,
+            cursor_page_id: null,
+            cursor_updated_at: null,
+            pass_started_at: null,
+            pass_max_updated_at: null,
+            pass_full: false,
+            pass_had_failure: false,
+            run_started_at: new Date().toISOString(),
+          },
+        ])
+      if (method === "PATCH")
+        return new Response(patch.body, {
+          status: patch.status,
+          headers: { "content-type": "application/json" },
+        })
+      throw new Error(`unexpected ${method}`)
+    }
+    const client = createClient("http://127.0.0.1:55621", secret, {
+      auth: { persistSession: false, autoRefreshToken: false },
+      global: { fetch },
+    })
+    return {
+      client: client as unknown as Parameters<typeof scanWikiAlerts>[0],
+      calls,
+      secret,
+    }
+  }
+
+  it("treats a zero-row PostgREST lease update as already in progress", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { client, calls } = postgrestLeaseClient({ status: 200, body: "[]" })
+    expect(await scanWikiAlerts(client)).toEqual({
+      skipped: true,
+      reason: "in_progress",
+    })
+    expect(calls.map((call) => call.method)).toEqual(["GET", "PATCH"])
+    expect(calls[1]?.or).toContain("run_started_at.is.null")
+    expect(calls[1]?.or).toContain('run_started_at.lt."')
+    expect(log).not.toHaveBeenCalled()
+    expect(detectWikiDuplicates).not.toHaveBeenCalled()
+  })
+
+  it("treats a PostgREST object-response miss as in progress", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { client } = postgrestLeaseClient({
+      status: 406,
+      body: JSON.stringify({
+        code: "PGRST116",
+        details: "Results contain 0 rows",
+        hint: null,
+        message: "JSON object requested, multiple (or no) rows returned",
+      }),
+    })
+    expect(await scanWikiAlerts(client)).toEqual({
+      skipped: true,
+      reason: "in_progress",
+    })
+    expect(log).not.toHaveBeenCalled()
+  })
+
+  it("logs a PostgREST lease error code and message without the key", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { client, secret } = postgrestLeaseClient({
+      status: 400,
+      body: JSON.stringify({
+        code: "PGRST100",
+        details: "sb_secret_do_not_log",
+        hint: "sb_secret_do_not_log",
+        message: "failed to parse logic tree",
+      }),
+    })
+    await expect(scanWikiAlerts(client)).rejects.toThrow(
       "Wiki alerts scan state could not be saved"
     )
-    expect(JSON.stringify(log.mock.calls)).not.toContain(
-      "private database detail"
+    expect(log).toHaveBeenCalledWith(
+      "Wiki alerts scan state could not be saved",
+      { code: "PGRST100", message: "failed to parse logic tree" }
     )
+    expect(JSON.stringify(log.mock.calls)).not.toContain(secret)
   })
 
   it("continues after a pair write fails and does not advance the watermark", async () => {
@@ -298,7 +411,10 @@ describe("alerts scan", () => {
     expect(result).toMatchObject({ written: 1, skippedCount: 1 })
     expect(alerts[0].other_page_id).toBe("d")
     expect(actionLogs).toHaveLength(1)
-    expect(stateWrites[0].last_page_updated_at).toBe("2026-11-01T00:00:00Z")
+    expect(stateWrites.at(-1)?.last_page_updated_at).toBe(
+      "2026-11-01T00:00:00Z"
+    )
+    expect(stateWrites.at(-1)).not.toHaveProperty("last_success_at")
   })
 
   it("logs an updated recommendation and keeps scan success if logging fails", async () => {
@@ -344,13 +460,12 @@ describe("alerts scan", () => {
     )
     const { client, alerts, stateWrites } = scanClient()
     await scanWikiAlerts(client)
-    expect(stateWrites).toEqual([
-      {
-        singleton: true,
-        last_success_at: expect.any(String),
-        last_page_updated_at: "2026-11-02T00:00:00Z",
-      },
-    ])
+    expect(stateWrites.at(-1)).toMatchObject({
+      last_success_at: expect.any(String),
+      last_page_updated_at: "2026-11-02T00:00:00Z",
+      cursor_page_id: null,
+      run_started_at: null,
+    })
     expect(alerts[0].recommendation).toMatchObject({
       summary:
         "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth, so the guidance stays consistent.",
@@ -364,7 +479,8 @@ describe("alerts scan", () => {
       expect.objectContaining({
         instructions: ALERT_RECOMMENDATION_INSTRUCTIONS,
         prompt_cache_key: "wiki-alert-recommendation",
-      })
+      }),
+      { timeoutMs: RECOMMENDATION_TIMEOUT_MS }
     )
     expect(
       vi.mocked(createChatResponseWithOpenAI).mock.calls[0][0].input
@@ -413,6 +529,78 @@ describe("alerts scan", () => {
       blockId: "block",
     })
   })
+
+  it("writes the fallback when the recommendation call does not finish", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
+      vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
+      vi.mocked(createChatResponseWithOpenAI).mockImplementation(
+        () => new Promise(() => {})
+      )
+      vi.mocked(detectWikiDuplicates).mockImplementation(
+        async (_client, _user, id) =>
+          id === "a" ? duplicate("rev-a") : duplicate("rev-b", [])
+      )
+      const { client, alerts } = scanClient()
+      const pending = scanWikiAlerts(client)
+      await vi.advanceTimersByTimeAsync(RECOMMENDATION_TIMEOUT_MS)
+      const result = await pending
+      expect(result).toMatchObject({ written: 1, skippedCount: 1 })
+      expect(alerts[0]?.recommendation).toMatchObject({
+        summary:
+          "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth.",
+        changeNote: "Consolidated duplicate with Canonical c",
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("ignores a recommendation rejection that arrives after the timeout", async () => {
+    vi.useFakeTimers()
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => {
+      unhandled.push(reason)
+    }
+    process.on("unhandledRejection", onUnhandled)
+    const log = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
+      vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
+      let rejectRequest: (error: Error) => void = () => {}
+      vi.mocked(createChatResponseWithOpenAI).mockImplementation(
+        () =>
+          new Promise((_, reject) => {
+            rejectRequest = reject
+          })
+      )
+      vi.mocked(detectWikiDuplicates).mockImplementation(
+        async (_client, _user, id) =>
+          id === "a" ? duplicate("rev-a") : duplicate("rev-b", [])
+      )
+      const { client, alerts } = scanClient()
+      const pending = scanWikiAlerts(client)
+      await vi.advanceTimersByTimeAsync(RECOMMENDATION_TIMEOUT_MS)
+      const result = await pending
+      vi.useRealTimers()
+      rejectRequest(new Error("late provider failure"))
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(result).toMatchObject({ written: 1, skippedCount: 1 })
+      expect(alerts[0]?.recommendation).toMatchObject({
+        summary:
+          "Target repeats content from Canonical c. Keep it on Canonical c and link to it from Target for one source of truth.",
+      })
+      expect(unhandled).toEqual([])
+      expect(JSON.stringify(log.mock.calls)).not.toContain(
+        "late provider failure"
+      )
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      vi.useRealTimers()
+    }
+  })
+
   it("skips unchanged pages without detecting or writing alerts, but records success", async () => {
     vi.stubEnv("OPENAI_API_KEY", "fake-test-key")
     vi.stubEnv("OPENAI_CHAT_MODEL", "fake-chat")
@@ -423,6 +611,8 @@ describe("alerts scan", () => {
         eq: () => query,
         neq: () => query,
         gt: () => query,
+        lte: () => query,
+        or: () => query,
         order: () => query,
         range: () => query,
         limit: () => query,
@@ -453,7 +643,10 @@ describe("alerts scan", () => {
     expect(createChatResponseWithOpenAI).not.toHaveBeenCalled()
     expect(client.from).toHaveBeenCalledWith("wiki_alerts")
     expect(client.from).not.toHaveBeenCalledWith("ai_action_log")
-    expect(writes).toEqual([{ last_success_at: expect.any(String) }])
+    expect(writes.at(-1)).toMatchObject({
+      last_success_at: expect.any(String),
+      run_started_at: null,
+    })
   })
   it("keeps dismissed or applied pairs closed until either revision changes, in either order", () => {
     const a = alertPageHash("revision-a"),
@@ -518,6 +711,7 @@ describe("alerts scan", () => {
           select: () => query,
           eq: () => query,
           neq: () => query,
+          or: () => query,
           in: () => query,
           order: () => query,
           range: () => query,
