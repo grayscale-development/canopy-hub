@@ -25,8 +25,6 @@ The deterministic test models 7 simultaneous dispatch calls followed by 183 chai
 
 This is a deterministic stress model, not a reconstruction of individual production hop durations or a guarantee for other workloads. The paced chain adds 175,717 ms (2 min 55.717 s) over the hypothetical unthrottled full chain.
 
-For Windows sandboxes that block Deno's test-runner pipe even one file at a time, `deno run --cached-only --no-check --allow-env --allow-read=supabase/functions supabase/functions/_shared/run-tests-sequential.ts` runs the test bodies serially without network access. This fallback does not run Deno's test sanitizers; use the normal `deno test --no-check --allow-env supabase/functions` where the runner works.
-
 ## Rollback
 
 Edge functions deploy from `main` via `.github/workflows/deploy.yml`. Revert the merge commit on `main` with `git revert -m 1 <merge-sha>` and push, which redeploys `data-sync` and `data-sync-dispatch`. For an immediate rollback, deploy the previous functions from commit `7660398`:

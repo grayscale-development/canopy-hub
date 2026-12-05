@@ -26,20 +26,16 @@ Remaining limitations: an old-version hop drops history; a light source that une
 - `_shared/sync-internal-call.ts` and `_shared/sync-internal-call_test.ts`: cumulative pacing cap, safe retries, and history aliasing tests.
 - `_shared/sync-retry.ts` and `_shared/sync-retry_test.ts`: rate-limit-only internal retries and original chunk status classification.
 - `_shared/trace-budget.ts` and `_shared/trace-budget_test.ts`: bounded history, dispatch snapshots, mixed-version test, and simulation.
-- `_shared/run-tests-sequential.ts`: offline fallback runner for the sandbox's broken Deno test pipe.
-- `SPEC.md`: behavior, limits, simulation, and unchanged rollback instructions. `result.md`: this report.
+- `SPEC.md`: behavior, limits, simulation, and unchanged rollback instructions. `REVIEW.md`: this report.
 
 ## Verification
 
-All commands below used Deno `C:\Users\ZachBrown\.deno\bin\deno.exe`, `DENO_NO_UPDATE_CHECK=1`, and a temporary `DENO_DIR` inside `supabase/functions/.deno-test-cache`. Automatic approval review rejected removal of that cache as blocked by policy; it remains untracked.
+Run on Linux with Deno 2.9.8 after the review fixes (the Windows sandbox blocked Deno's test-runner pipe, so its serial-harness numbers are not repeated here):
 
-- `deno test --no-check --allow-env supabase/functions`: failed before executing tests; the sandbox denied the Windows test-runner named pipe.
-- Sequentially, `deno test --cached-only --no-check --allow-env <each supabase/functions/_shared/*_test.ts>`: all 12 files failed before executing tests with the same pipe error.
-- `deno run --cached-only --no-check --allow-env --allow-read=supabase/functions supabase/functions/_shared/run-tests-sequential.ts`: **86 passed, 0 failed**. This runs test bodies serially without Deno's test sanitizers or network access.
-- `deno check --cached-only supabase/functions/_shared/sync-dispatch.ts supabase/functions/_shared/sync-dispatch_test.ts supabase/functions/_shared/sync-handoff.ts supabase/functions/_shared/sync-handoff_test.ts supabase/functions/_shared/sync-internal-call.ts supabase/functions/_shared/sync-internal-call_test.ts supabase/functions/_shared/sync-retry.ts supabase/functions/_shared/sync-retry_test.ts supabase/functions/_shared/trace-budget.ts supabase/functions/_shared/trace-budget_test.ts supabase/functions/_shared/run-tests-sequential.ts`: passed, 11 files.
-- `deno lint supabase/functions/_shared/sync-dispatch.ts supabase/functions/_shared/sync-dispatch_test.ts supabase/functions/_shared/sync-handoff.ts supabase/functions/_shared/sync-handoff_test.ts supabase/functions/_shared/sync-internal-call.ts supabase/functions/_shared/sync-internal-call_test.ts supabase/functions/_shared/sync-retry.ts supabase/functions/_shared/sync-retry_test.ts supabase/functions/_shared/trace-budget.ts supabase/functions/_shared/trace-budget_test.ts supabase/functions/data-sync-dispatch/index.ts supabase/functions/data-sync/index.ts`: failed with 49 `require-await` and `no-explicit-any` findings, including existing code and the repo's existing async test style.
-- `deno lint --rules-exclude=require-await,no-explicit-any supabase/functions/_shared/sync-dispatch.ts supabase/functions/_shared/sync-dispatch_test.ts supabase/functions/_shared/sync-handoff.ts supabase/functions/_shared/sync-handoff_test.ts supabase/functions/_shared/sync-internal-call.ts supabase/functions/_shared/sync-internal-call_test.ts supabase/functions/_shared/sync-retry.ts supabase/functions/_shared/sync-retry_test.ts supabase/functions/_shared/trace-budget.ts supabase/functions/_shared/trace-budget_test.ts supabase/functions/_shared/run-tests-sequential.ts supabase/functions/data-sync-dispatch/index.ts supabase/functions/data-sync/index.ts`: passed, 13 files.
-- `git diff --check 7660398` and byte comparison of `git diff 7660398` with `git diff --ignore-cr-at-eol 7660398`: passed; all 15 changed/new source and report files are LF-only. The untracked generated cache is excluded.
+- `deno test --no-check --allow-env supabase/functions`: **85 passed, 0 failed** (main at 7660398: 66 passed).
+- `deno check` on the changed `_shared` modules and their tests (trace-budget, sync-internal-call, sync-retry, sync-handoff, sync-dispatch): passed.
+- `deno check --node-modules-dir=auto supabase/functions/data-sync/index.ts supabase/functions/data-sync-dispatch/index.ts`: the same 14 pre-existing errors as main (identical list); no new errors.
+- `git diff --check 7660398`: clean; all changed files are LF-only.
 
 ## Simulation
 
