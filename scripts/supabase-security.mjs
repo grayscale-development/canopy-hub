@@ -1,6 +1,8 @@
 import { pathToFileURL } from "node:url"
 
 const serviceOnlyRlsTables = new Set([
+  // Service-only backup of beta.1 holders for the 2.2.5 rollback (202612040006).
+  "app_private.beta1_holders_backup_20261204",
   "public.ai_action_log",
   "public.allowed_domains",
   "public.milo_edit_proposals",
