@@ -4,6 +4,7 @@ import { log } from "../_shared/logger.ts";
 import type { DispatchFailure } from "../_shared/types.ts";
 import { errorFromSyncResponse } from "../_shared/ingest-log.ts";
 import { jsonResponse } from "../_shared/utils.ts";
+import { dispatchBodyWithTrace } from "../_shared/trace-budget.ts";
 import type { Env } from "../_shared/env.ts";
 import {
   nextAfterFailedStart,
@@ -160,6 +161,7 @@ Deno.serve(async (req) => {
   }
 
   const endpoint = `${env.SUPABASE_URL}/functions/v1/data-sync`;
+  const traceHops: number[] = [];
 
   const postDataSync = async (
     source: DispatchSourceConfig,
@@ -173,11 +175,13 @@ Deno.serve(async (req) => {
           apikey: env.SUPABASE_ANON_KEY,
           authorization: `Bearer ${env.INTERNAL_FUNCTION_BEARER_TOKEN}`,
         },
-        body: JSON.stringify(
+        body: JSON.stringify(dispatchBodyWithTrace(
           queue.length > 0
             ? { sourceConfigId: source.id, startAt: 0, queue }
             : { sourceConfigId: source.id, startAt: 0 },
-        ),
+          traceHops,
+          Date.now(),
+        )),
       });
 
       if (!res.ok) {
