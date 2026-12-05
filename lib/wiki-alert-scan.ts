@@ -59,6 +59,33 @@ export function buildAlertRecommendationPrompt(
   }
 }
 
+function postgrestFailure(error: unknown) {
+  const record =
+    error && typeof error === "object"
+      ? (error as { code?: unknown; message?: unknown })
+      : undefined
+  return {
+    code: typeof record?.code === "string" ? record.code : undefined,
+    message:
+      typeof record?.message === "string"
+        ? record.message
+        : error instanceof Error
+          ? error.message
+          : undefined,
+  }
+}
+
+function reportScanStateFailure(error: unknown) {
+  const { code, message } = postgrestFailure(error)
+  // Code and message only. details and hint can echo the request, including a key.
+  if (code || message)
+    console.error("Wiki alerts scan state could not be saved", {
+      ...(code ? { code } : {}),
+      ...(message ? { message } : {}),
+    })
+  else console.error("Wiki alerts scan state could not be saved")
+}
+
 async function saveScanState(
   supabase: Client,
   exists: boolean,
@@ -78,12 +105,11 @@ async function saveScanState(
           .select("singleton")
           .maybeSingle()
     if (!saved.error && saved.data) return true
-  } catch {
+    reportScanStateFailure(saved.error)
+  } catch (error) {
     // Keep the scan results if the state write encounters a transport error.
+    reportScanStateFailure(error)
   }
-  // The next run will retry because its watermark was not advanced. Avoid
-  // logging database error details, which can include request contents.
-  console.error("Wiki alerts scan state could not be saved")
   return false
 }
 
@@ -607,12 +633,13 @@ async function claimScanRun(
         .maybeSingle()
       if (!inserted.error && inserted.data)
         return { status: "claimed", stale: false }
-      const code = (inserted.error as { code?: string } | null)?.code
+      const code = postgrestFailure(inserted.error).code
       if (code === "23505") return { status: "busy" }
-    } catch {
+      reportScanStateFailure(inserted.error)
+    } catch (error) {
       // A transport error with no row yet is the same as a failed insert.
+      reportScanStateFailure(error)
     }
-    console.error("Wiki alerts scan state could not be saved")
     return { status: "unavailable" }
   }
   try {
@@ -623,17 +650,16 @@ async function claimScanRun(
       .or(runLeaseFilter(now))
       .select("singleton")
       .maybeSingle()
-    if (updated.error)
-      throw new Error("Wiki alerts scan state could not be saved")
+    // maybeSingle on a 200 empty array is { data: null, error: null }: the
+    // lease filter matched nothing. A 406 object response is the same miss.
+    if (postgrestFailure(updated.error).code === "PGRST116")
+      return { status: "busy" }
+    if (updated.error) throw updated.error
     if (!updated.data) return { status: "busy" }
     return { status: "claimed", stale: markerIsStale(previous, now) }
   } catch (error) {
-    console.error("Wiki alerts scan state could not be saved")
-    if (
-      error instanceof Error &&
-      error.message === "Wiki alerts scan state could not be saved"
-    )
-      throw error
+    if (postgrestFailure(error).code === "PGRST116") return { status: "busy" }
+    reportScanStateFailure(error)
     throw new Error("Wiki alerts scan state could not be saved")
   }
 }
