@@ -14,6 +14,9 @@ export interface WikiPreviewClaim {
   mode: "update" | "replace"
   sourcePageId: string | null
   sourceRevisionId?: string | null
+  /** Set on new previews so an in-place autosave cannot hide behind the same revision id. */
+  baseContentVersion?: number | null
+  sourceContentVersion?: number | null
   reviewedFile?: WikiPreviewFileClaim | null
   blocks: unknown[]
 }
@@ -76,6 +79,8 @@ export function readSignedWikiPreview(
     (parsed.sourcePageId === null &&
       parsed.sourceRevisionId !== undefined &&
       parsed.sourceRevisionId !== null) ||
+    !isOptionalContentVersion(parsed.baseContentVersion) ||
+    !isOptionalContentVersion(parsed.sourceContentVersion) ||
     (parsed.reviewedFile !== undefined &&
       parsed.reviewedFile !== null &&
       !isReviewedFileClaim(parsed.reviewedFile)) ||
@@ -90,9 +95,20 @@ export function readSignedWikiPreview(
     mode: parsed.mode,
     sourcePageId: parsed.sourcePageId ?? null,
     sourceRevisionId: parsed.sourceRevisionId ?? null,
+    baseContentVersion:
+      typeof parsed.baseContentVersion === "number" ? parsed.baseContentVersion : null,
+    sourceContentVersion:
+      typeof parsed.sourceContentVersion === "number" ? parsed.sourceContentVersion : null,
     reviewedFile: parsed.reviewedFile ?? null,
     blocks: parsed.blocks,
   }
+}
+
+function isOptionalContentVersion(value: unknown) {
+  return (
+    value == null ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+  )
 }
 
 function isReviewedFileClaim(value: unknown): value is WikiPreviewFileClaim {

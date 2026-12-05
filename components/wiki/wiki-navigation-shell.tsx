@@ -32,7 +32,9 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet"
 import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
+import { WikiNavigationGuard } from "@/components/wiki/wiki-navigation-guard"
 import { buildWikiBreadcrumbs, type WikiNodeRow } from "@/lib/wiki"
+import { requestWikiAutosaveLeave } from "@/lib/wiki-autosave-guard"
 import { buildNumericWikiPath, resolveNumericWikiPath } from "@/lib/wiki-paths"
 import {
   getDefaultWikiRepository,
@@ -84,14 +86,27 @@ function WikiPagesDrawer({
     if (openMobile) setOpen(false)
   }, [openMobile])
 
+  function closeDrawer(after?: () => void) {
+    void requestWikiAutosaveLeave({
+      href: null,
+      proceed: () => {
+        setOpen(false)
+        after?.()
+      },
+    })
+  }
+
   function handleOpenChange(nextOpen: boolean) {
-    setOpen(nextOpen)
-    if (nextOpen) setOpenMobile(false)
+    if (nextOpen) {
+      setOpen(true)
+      setOpenMobile(false)
+      return
+    }
+    closeDrawer()
   }
 
   function requestCreate(request: WikiDrawerCreateRequest) {
-    setOpen(false)
-    setCreate(request)
+    closeDrawer(() => setCreate(request))
   }
 
   if (suppressed) return null
@@ -236,6 +251,7 @@ export function WikiHeader({
 
   return (
     <header className="flex h-16 shrink-0 items-center gap-1 border-b bg-background/95 px-2 backdrop-blur sm:gap-2 sm:px-4">
+      <WikiNavigationGuard />
       <SidebarTrigger className="-ml-1" />
       <WikiPagesDrawer
         nodes={nodes}

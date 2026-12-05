@@ -10,11 +10,9 @@ import {
   WikiEditModeToggle,
 } from "@/components/wiki/wiki-edit-mode"
 import { toast } from "sonner"
-import {
-  saveWikiPageAction,
-  updateWikiNodeStatusAction,
-} from "@/app/wiki/actions"
+import { updateWikiNodeStatusAction } from "@/app/wiki/actions"
 import { WikiEditor } from "@/components/wiki/wiki-editor"
+import { resetWikiEditorSessionsForTests } from "@/lib/wiki-autosave"
 import type { WikiNodeRow } from "@/lib/wiki"
 
 const blockNoteState = vi.hoisted(() => ({
@@ -27,6 +25,7 @@ const blockNoteState = vi.hoisted(() => ({
       content: "Cancel a loan by completing the required fields.",
     },
   ],
+  replaceBlocks: () => undefined,
 }))
 
 vi.mock("@blocknote/react", () => ({
@@ -66,8 +65,17 @@ vi.mock("@blocknote/shadcn", () => ({
   },
 }))
 
+const router = vi.hoisted(() => ({
+  refresh: vi.fn(),
+  push: vi.fn(),
+  replace: vi.fn(),
+  back: vi.fn(),
+}))
+
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ refresh: vi.fn() }),
+  useRouter: () => router,
+  usePathname: () => "/wiki/1",
+  useSearchParams: () => new URLSearchParams(),
 }))
 
 vi.mock("next-themes", () => ({
@@ -79,7 +87,6 @@ vi.mock("sonner", () => ({
 }))
 
 vi.mock("@/app/wiki/actions", () => ({
-  saveWikiPageAction: vi.fn(async () => ({ ok: true, message: "Saved." })),
   updateWikiNodeTagsAction: vi.fn(async () => ({
     ok: true,
     message: "Tags updated.",
@@ -89,6 +96,48 @@ vi.mock("@/app/wiki/actions", () => ({
     message: "Status updated.",
   })),
 }))
+
+const autosaveQueue = vi.hoisted(() => ({
+  responders: [] as Array<() => Response | Promise<Response>>,
+}))
+
+function savedResponse(
+  contentVersion: number,
+  revisionId = "revision-1",
+  coalesced = false
+) {
+  return Response.json({ ok: true, contentVersion, revisionId, coalesced })
+}
+
+function installAutosaveFetch() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: RequestInfo | URL) => {
+      const href = String(url)
+      if (href.includes("/api/wiki/autosave/reindex")) {
+        return Response.json({ ok: true, status: "current" })
+      }
+      if (!href.includes("/api/wiki/autosave")) {
+        throw new Error(`unexpected fetch ${href}`)
+      }
+      const next = autosaveQueue.responders.shift()
+      if (next) return next()
+      return savedResponse(1)
+    })
+  )
+}
+
+function autosaveCalls() {
+  return vi.mocked(fetch).mock.calls.filter((call) => {
+    const href = String(call[0])
+    return href.includes("/api/wiki/autosave") && !href.includes("reindex")
+  })
+}
+
+function autosaveBody(index: number) {
+  const init = autosaveCalls()[index]?.[1] as RequestInit | undefined
+  return JSON.parse(String(init?.body)) as { blocks: unknown; editSeq: number }
+}
 
 const node: WikiNodeRow = {
   short_id: 1,
@@ -120,10 +169,14 @@ describe("WikiEditor", () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   beforeEach(() => {
     vi.clearAllMocks()
+    autosaveQueue.responders = []
+    resetWikiEditorSessionsForTests()
+    installAutosaveFetch()
     window.localStorage.clear()
     blockNoteState.emitMountChange = true
     blockNoteState.nextDocument = [
@@ -135,10 +188,6 @@ describe("WikiEditor", () => {
         content: "Cancel a loan by completing the required fields.",
       },
     ]
-    vi.mocked(saveWikiPageAction).mockResolvedValue({
-      ok: true,
-      message: "Saved.",
-    })
     vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(224)
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(400)
   })
@@ -353,9 +402,9 @@ describe("WikiEditor", () => {
 
   it("keeps the draft editable and shows a recoverable error when saving fails", async () => {
     const user = userEvent.setup()
-    vi.mocked(saveWikiPageAction).mockRejectedValueOnce(
-      new Error("Body exceeded 1 MB limit.")
-    )
+    autosaveQueue.responders.push(() => {
+      throw new Error("Body exceeded 1 MB limit.")
+    })
     window.localStorage.setItem("wiki-edit-mode", "edit")
 
     render(
@@ -373,21 +422,27 @@ describe("WikiEditor", () => {
       screen.queryByRole("button", { name: "Save Changes" })
     ).not.toBeInTheDocument()
     await user.click(screen.getByTestId("blocknote-view"))
-    await user.click(screen.getByRole("button", { name: "Save Changes" }))
-
+    expect(await screen.findByText("Saving…")).toBeVisible()
     expect(
-      await screen.findByText(
-        "Save failed, but your changes are still in the editor. Please try again."
-      )
+      await screen.findByText("This page is too large to save.", undefined, {
+        timeout: 4000,
+      })
     ).toBeVisible()
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled()
+    expect(autosaveCalls()).toHaveLength(1)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(autosaveCalls()).toHaveLength(1)
+    expect(
+      screen.queryByRole("button", { name: "Retry now" })
+    ).not.toBeInTheDocument()
     expect(screen.getByTestId("blocknote-view")).toHaveAttribute(
       "data-editable",
       "true"
     )
   })
 
-  it("warns before leaving a dirty page and confirms a successful save", async () => {
+  it("warns before leaving a dirty page and clears the warning after autosave", async () => {
     const user = userEvent.setup()
     window.localStorage.setItem("wiki-edit-mode", "edit")
     render(
@@ -396,28 +451,40 @@ describe("WikiEditor", () => {
       </WikiEditModeProvider>
     )
     await user.click(screen.getByTestId("blocknote-view"))
-    expect(screen.getByText("Unsaved changes")).toBeVisible()
+    expect(screen.getByText("Saving…")).toBeVisible()
     const dirtyEvent = new Event("beforeunload", { cancelable: true })
     window.dispatchEvent(dirtyEvent)
     expect(dirtyEvent.defaultPrevented).toBe(true)
-    await user.click(screen.getByRole("button", { name: "Save Changes" }))
-    await waitFor(() => {
-      expect(toast.success).toHaveBeenCalledWith("Saved")
-      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
-    })
-    const cleanEvent = new Event("beforeunload", { cancelable: true })
-    window.dispatchEvent(cleanEvent)
-    expect(cleanEvent.defaultPrevented).toBe(false)
+    await waitFor(
+      () => {
+        expect(screen.getByTestId("wiki-autosave-status")).toHaveTextContent(
+          /Saved/
+        )
+        const cleanEvent = new Event("beforeunload", { cancelable: true })
+        window.dispatchEvent(cleanEvent)
+        expect(cleanEvent.defaultPrevented).toBe(false)
+      },
+      { timeout: 4000 }
+    )
+    expect(toast.success).not.toHaveBeenCalledWith("Saved")
   })
 
-  it("keeps edits made while a save is in flight", async () => {
+  it("saves the latest edit once the in-flight save finishes", async () => {
     const user = userEvent.setup()
-    let resolveSave!: (result: { ok: boolean; message: string }) => void
-    vi.mocked(saveWikiPageAction).mockImplementationOnce(
+    let resolveSave: (result: {
+      ok: true
+      contentVersion: number
+      revisionId: string
+      coalesced: boolean
+    }) => void = () => {
+      throw new Error("Save resolver was not initialized.")
+    }
+    autosaveQueue.responders.push(
       () =>
         new Promise((resolve) => {
-          resolveSave = resolve
-        })
+          resolveSave = (result) => resolve(Response.json(result))
+        }),
+      () => savedResponse(2, "revision-2", true)
     )
     window.localStorage.setItem("wiki-edit-mode", "edit")
     render(
@@ -426,58 +493,27 @@ describe("WikiEditor", () => {
       </WikiEditModeProvider>
     )
     await user.click(screen.getByTestId("blocknote-view"))
-    await user.click(screen.getByRole("button", { name: "Save Changes" }))
+    await waitFor(() => expect(autosaveCalls()).toHaveLength(1), {
+      timeout: 4000,
+    })
     blockNoteState.nextDocument = [
       { type: "paragraph", content: "More changes during save" },
     ]
     await user.click(screen.getByTestId("blocknote-view"))
-    await act(async () => resolveSave({ ok: true, message: "Saved." }))
-    expect(
-      await screen.findByRole("button", { name: "Save Changes" })
-    ).toBeEnabled()
-    expect(screen.getByText("Unsaved changes")).toBeVisible()
+    await act(async () =>
+      resolveSave({
+        ok: true,
+        contentVersion: 1,
+        revisionId: "revision-1",
+        coalesced: false,
+      })
+    )
+    await waitFor(() => expect(autosaveCalls()).toHaveLength(2))
+    expect(autosaveBody(1).blocks).toEqual(blockNoteState.nextDocument)
+    expect(autosaveBody(1).editSeq).toBeGreaterThan(autosaveBody(0).editSeq)
   })
 
-  it("prevents a second save while the first save is pending", async () => {
-    const user = userEvent.setup()
-    let resolveSave: (result: {
-      ok: boolean
-      message: string
-    }) => void = () => {
-      throw new Error("Save action resolver was not initialized.")
-    }
-    vi.mocked(saveWikiPageAction).mockImplementationOnce(
-      () =>
-        new Promise<{ ok: boolean; message: string }>((resolve) => {
-          resolveSave = resolve
-        })
-    )
-    window.localStorage.setItem("wiki-edit-mode", "edit")
-
-    render(
-      <WikiEditModeProvider canManageWiki>
-        <WikiEditor
-          node={node}
-          revision={revision}
-          canManage
-          showStatusControl
-        />
-      </WikiEditModeProvider>
-    )
-
-    await user.click(screen.getByTestId("blocknote-view"))
-    const saveButton = screen.getByRole("button", { name: "Save Changes" })
-    await user.click(saveButton)
-    await user.click(saveButton)
-
-    expect(saveWikiPageAction).toHaveBeenCalledTimes(1)
-    expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled()
-
-    await act(async () => resolveSave({ ok: true, message: "Saved." }))
-    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument()
-  })
-
-  it("shows Save Changes when a new page receives pasted text as the first change", async () => {
+  it("flushes a pasted page with Ctrl+S and ignores editor initialization", async () => {
     const user = userEvent.setup()
     blockNoteState.emitMountChange = false
     blockNoteState.document = [{ type: "paragraph", content: "" }]
@@ -489,24 +525,27 @@ describe("WikiEditor", () => {
       </WikiEditModeProvider>
     )
 
-    expect(
-      screen.queryByRole("button", { name: "Save Changes" })
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument()
+    expect(screen.getByText("Saved")).toBeVisible()
 
     blockNoteState.nextDocument = [
       { type: "paragraph", content: "Pasted funding checklist text." },
     ]
     await user.click(screen.getByTestId("blocknote-view"))
-
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeVisible()
-    expect(screen.getByText("Unsaved changes")).toBeVisible()
-    await user.click(screen.getByRole("button", { name: "Save Changes" }))
-    expect(vi.mocked(saveWikiPageAction).mock.calls[0][0].get("blocks")).toBe(
-      JSON.stringify(blockNoteState.nextDocument)
-    )
+    expect(screen.getByText("Saving…")).toBeVisible()
+    const shortcut = new KeyboardEvent("keydown", {
+      key: "s",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    window.dispatchEvent(shortcut)
+    expect(shortcut.defaultPrevented).toBe(true)
+    await waitFor(() => expect(autosaveCalls()).toHaveLength(1))
+    expect(autosaveBody(0).blocks).toEqual(blockNoteState.nextDocument)
   })
 
-  it("does not show Save Changes after only the editor's initialization change", async () => {
+  it("does not autosave after only the editor's initialization change", async () => {
     window.localStorage.setItem("wiki-edit-mode", "edit")
     blockNoteState.document = [{ type: "paragraph", content: "" }]
 
@@ -516,8 +555,52 @@ describe("WikiEditor", () => {
       </WikiEditModeProvider>
     )
 
+    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument()
+    expect(screen.getByText("Saved")).toBeVisible()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1800))
+    })
+    expect(autosaveCalls()).toHaveLength(0)
+  })
+
+  it("stops autosave and shows conflict actions when the version is stale", async () => {
+    const user = userEvent.setup()
+    autosaveQueue.responders.push(() =>
+      Response.json({
+        ok: false,
+        code: "conflict",
+        retryable: false,
+        message:
+          "Someone else changed this page. Your changes are still in the editor.",
+        contentVersion: 4,
+        revisionId: "other",
+      })
+    )
+    window.localStorage.setItem("wiki-edit-mode", "edit")
+    render(
+      <WikiEditModeProvider canManageWiki>
+        <WikiEditor node={node} revision={revision} canManage />
+      </WikiEditModeProvider>
+    )
+    await user.click(screen.getByTestId("blocknote-view"))
     expect(
-      screen.queryByRole("button", { name: "Save Changes" })
-    ).not.toBeInTheDocument()
+      await screen.findByText(
+        "Someone else changed this page. Your changes are still in the editor.",
+        undefined,
+        { timeout: 4000 }
+      )
+    ).toBeVisible()
+    expect(screen.getByRole("button", { name: "Copy my changes" })).toBeVisible()
+    expect(screen.getByRole("button", { name: "Load latest version" })).toBeVisible()
+    expect(screen.getByRole("link", { name: "Version history" })).toHaveAttribute(
+      "href",
+      "#wiki-version-history"
+    )
+    blockNoteState.nextDocument = [{ type: "paragraph", content: "Still local" }]
+    await user.click(screen.getByTestId("blocknote-view"))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1800))
+    })
+    expect(autosaveCalls()).toHaveLength(1)
   })
 })

@@ -5,8 +5,16 @@ import { wikiPdfTracingIncludes } from "./lib/wiki-pdf-trace.mjs"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
+// The screenshot harness is `page.harness.tsx`. Next only treats that suffix
+// as a page when this env var is set, so a normal production build omits it.
+const pageExtensions = ["ts", "tsx", "js", "jsx"]
+if (process.env.WIKI_AUTOSAVE_SCREENSHOTS === "1") {
+  pageExtensions.push("harness.tsx", "harness.ts")
+}
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  pageExtensions,
   // Playwright uses the loopback IP while `next dev` starts on localhost.
   // Explicitly permit that same-machine origin so development auth cookies
   // can complete their round trip in the smoke suite.

@@ -326,7 +326,7 @@ export default async function WikiPage({
     canManageWiki && pageData?.node.type === "page"
       ? await supabase
           .from("wiki_page_revisions")
-          .select("id,created_at,change_note,created_by", { count: "exact" })
+          .select("id,created_at,updated_at,change_note,created_by", { count: "exact" })
           .eq("node_id", pageData.node.id)
           .order("created_at", { ascending: false })
           .limit(30)
@@ -538,7 +538,7 @@ export default async function WikiPage({
                   ) : pageData ? (
                     <div className="flex min-w-0 flex-1 flex-col gap-6">
                       <WikiEditor
-                        key={pageData.revision?.id ?? pageData.node.id}
+                        key={pageData.node.id}
                         node={pageData.node}
                         revision={pageData.revision ?? null}
                         availableTags={wikiTags}
