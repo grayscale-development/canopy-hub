@@ -45,4 +45,26 @@ The 150,695 ms includes 48,194 ms of in-process comparison after the injected sl
 
 A wiki that does not fit in 240 s saves a cursor and resumes. `tests/unit/wiki-alert-scan-resume.test.ts` (part of `pnpm test`) uses fake timers: the first call processes one page and returns `resume: true`, the second finishes the other pages, and a later full scan updates the same four alerts without inserting a fifth. A recommendation that never resolves falls back after 8 s and the run still completes (`tests/unit/wiki-alert-scan.test.ts`).
 
-The 15:30 UTC cron is the backup when the process is killed after the cursor save and before the in-request follow-up runs. This fixture did not need it. The second review did not re-run this measurement. The timed path is still batches of 20, a 240 s budget, and the same fixture.
+The 15:30 UTC cron is the backup when the process is killed after the cursor save and before the in-request follow-up runs. This fixture did not need it.
+
+## Post-review re-run
+
+Re-ran 4 Dec 2026 on `/tmp/wt-release-225` after the reviewed alerts scan was merged into release 2.2.5. Same command, same fixture, no network. The timed path is still batches of 20 and a 240 s budget.
+
+```text
+[wiki-alerts-scan-measure] {"oldPathMs":315712,"oldDbMs":214602,"oldOpenaiMs":101110,"invocations":1,"durationsMs":[148399],"coldNodeCalls":5,"coldRevisionCalls":7,"coldDbSleepMs":3391,"coldOpenaiSleepMs":99110,"openaiCalls":50,"incrementalMs":634,"alerts":50}
+```
+
+| | Old path | New path |
+| --- | ---: | ---: |
+| Detection database round trips | 780 | 12 (5 `wiki_nodes` + 7 `wiki_page_revisions`) |
+| Injected database sleep | 214,602 ms | 3,391 ms |
+| Recommendation calls | 50 | 50 |
+| Injected recommendation sleep | 101,110 ms | 99,110 ms |
+| Wall clock | 315,712 ms projected | 148,399 ms measured |
+| Invocations to finish a cold pass | killed at 300 s, no cursor | 1 |
+| `last_success_at` | not set | set |
+| Open alerts | — | 50 unique pairs |
+| Next scheduled run | full scan again | 634 ms, `skipped: unchanged`, still 50 alerts |
+
+The 148,399 ms includes 45,898 ms of in-process comparison after the injected sleeps (148,399 − 3,391 − 99,110). That is inside the 250,000 ms target and inside the 240,000 ms budget, so this fixture still finishes in one invocation. The scan's own log line reported `durationMs` 148,395 for that pass. Vitest reported the file passed (1 test).
