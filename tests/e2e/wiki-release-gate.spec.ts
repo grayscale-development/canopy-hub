@@ -308,7 +308,16 @@ test("numeric routes, rewritten content, tags, history and permissions across bo
     userId = outsider.data.user.id
     await signInAsSeededUser(page, `${token}@canopy.test`)
     await page.goto(sourcePath)
-    await expect(page).toHaveURL(/\/home$/)
+    await expect(page).toHaveURL(new RegExp(`${sourcePath}$`))
+    await expect(page.locator(PAGE_CONTENT).last()).toContainText(source.title)
+    for (const toggle of await page
+      .getByRole("switch", { name: "Toggle wiki editor mode" })
+      .all()) {
+      await expect(toggle).not.toBeChecked()
+    }
+    await expect(page.getByRole("button", { name: "Add to Hub" })).toHaveCount(
+      0
+    )
   } finally {
     if (userId) await db.auth.admin.deleteUser(userId)
     for (const id of [...ids].reverse())
