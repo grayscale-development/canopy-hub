@@ -21,7 +21,6 @@ import type {
 import { isRefreshSlow } from "../_shared/dashboard-alerts.ts";
 import {
   clipErrorMessage,
-  errorFromSyncResponse,
   ingestLogRecords,
 } from "../_shared/ingest-log.ts";
 import { jsonResponse } from "../_shared/utils.ts";
@@ -30,6 +29,8 @@ import { refreshEmployeeLatestContextAfterSync } from "../_shared/employee-conte
 import { createQueueHandoff } from "../_shared/sync-handoff.ts";
 import { SYNC_RUN_LOOKBACK_MS, type SyncRunToday } from "../_shared/sync-dispatch.ts";
 import { parseQueue } from "../_shared/sync-queue.ts";
+import { ensureInternalResponseOk, postInternalCall } from "../_shared/sync-internal-call.ts";
+import { sanitizeTraceHops } from "../_shared/trace-budget.ts";
 import {
   isStatementTimeout,
   processChunksWithRetry,
@@ -44,6 +45,7 @@ interface SyncRequestBody {
   startAt?: number;
   maxRowsPerRun?: number;
   queue?: string[];
+  traceHops?: number[];
 }
 
 interface RawPayloadInput {
@@ -487,24 +489,22 @@ function dedupeTransformedRows(
 async function postInternalDataSync(
   body: Record<string, unknown>,
   errorPrefix: string,
+  traceHops: number[],
 ): Promise<void> {
   const env = getEnv();
-  const res = await fetch(`${env.SUPABASE_URL}/functions/v1/data-sync`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      apikey: env.SUPABASE_ANON_KEY,
-      authorization: `Bearer ${env.INTERNAL_FUNCTION_BEARER_TOKEN}`,
-    },
-    body: JSON.stringify(body),
-  });
+  await postInternalCall(body, traceHops, async (nextBody) => {
+    const res = await fetch(`${env.SUPABASE_URL}/functions/v1/data-sync`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        apikey: env.SUPABASE_ANON_KEY,
+        authorization: `Bearer ${env.INTERNAL_FUNCTION_BEARER_TOKEN}`,
+      },
+      body: JSON.stringify(nextBody),
+    });
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(
-      `${errorPrefix}: ${errorFromSyncResponse(text, res.status)}`,
-    );
-  }
+    await ensureInternalResponseOk(res, errorPrefix);
+  }, log);
 }
 
 async function continueRun(input: {
@@ -513,6 +513,7 @@ async function continueRun(input: {
   nextStartAt: number;
   maxRowsPerRun: number;
   queue: string[];
+  traceHops: number[];
 }): Promise<void> {
   await postInternalDataSync({
     sourceConfigId: input.sourceConfigId,
@@ -520,7 +521,7 @@ async function continueRun(input: {
     startAt: input.nextStartAt,
     maxRowsPerRun: input.maxRowsPerRun,
     ...(input.queue.length > 0 ? { queue: input.queue } : {}),
-  }, "Unable to continue data sync");
+  }, "Unable to continue data sync", input.traceHops);
 }
 
 async function loadRunsForQueueHandoff(): Promise<SyncRunToday[]> {
@@ -535,12 +536,12 @@ async function loadRunsForQueueHandoff(): Promise<SyncRunToday[]> {
   return (data ?? []) as SyncRunToday[];
 }
 
-async function startQueuedSource(sourceConfigId: string, queue: string[]): Promise<void> {
+async function startQueuedSource(sourceConfigId: string, queue: string[], traceHops: number[]): Promise<void> {
   await postInternalDataSync({
     sourceConfigId,
     startAt: 0,
     ...(queue.length > 0 ? { queue } : {}),
-  }, "Unable to start queued data sync");
+  }, "Unable to start queued data sync", traceHops);
 }
 
 function dashboardDepartmentsForSource(sourceKey: string): string[] {
@@ -678,6 +679,7 @@ Deno.serve(async (req) => {
     return jsonResponseWithCors({ error: parsedQueue.error }, 400);
   }
   const queue = parsedQueue.queue;
+  const traceHops = sanitizeTraceHops(body.traceHops, Date.now());
 
   const chunkStartAt = parseNonNegativeInteger(body.startAt) ?? 0;
   const chunkMaxRowsPerRun = parseNonNegativeInteger(body.maxRowsPerRun) ??
@@ -726,7 +728,7 @@ Deno.serve(async (req) => {
   }
 
   const queueHandoff = createQueueHandoff({
-    postNext: startQueuedSource,
+    postNext: (sourceConfigId, nextQueue) => startQueuedSource(sourceConfigId, nextQueue, traceHops),
     log,
     runsToday: loadRunsForQueueHandoff,
   });
@@ -917,6 +919,7 @@ Deno.serve(async (req) => {
         nextStartAt,
         maxRowsPerRun: chunkMaxRowsPerRun,
         queue,
+        traceHops,
       }).catch(async (err) => {
         errorMessage = clipErrorMessage(getErrorMessage(err));
         status = "failed";
