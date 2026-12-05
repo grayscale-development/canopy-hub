@@ -96,7 +96,7 @@ export function WikiAlertsCard({
                 {result.partial || result.unchanged ? (
                   <CardDescription>
                     {result.partial
-                      ? "Some work could not be completed or saved. It will be retried on the next run."
+                      ? "The check did not finish. It will continue on the next run."
                       : "No pages have changed since the last check."}
                   </CardDescription>
                 ) : null}

@@ -133,6 +133,7 @@ function fakeClient(
         neq: () => query,
         gt: () => query,
         lte: () => query,
+        or: () => query,
         order: () => query,
         range: () => query,
         limit: () => query,
@@ -579,7 +580,18 @@ describe("copy overlap suppression", () => {
       partial: true,
       written: 0,
     })
-    expect(db.stateWrites).toEqual([{ last_page_updated_at: null }])
+    expect(db.stateWrites.at(-1)).toMatchObject({
+      pass_had_failure: true,
+      run_started_at: null,
+    })
+    expect(db.stateWrites.at(-1)).not.toHaveProperty("last_success_at")
+    expect(
+      db.stateWrites.some(
+        (write) =>
+          typeof write.last_page_updated_at === "string" &&
+          write.last_page_updated_at.length > 0
+      )
+    ).toBe(false)
     expect(db.alerts).toHaveLength(2)
   })
 
