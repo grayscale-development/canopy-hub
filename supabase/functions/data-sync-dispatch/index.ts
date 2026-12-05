@@ -7,7 +7,6 @@ import { jsonResponse } from "../_shared/utils.ts";
 import { dispatchBodyWithTrace } from "../_shared/trace-budget.ts";
 import type { Env } from "../_shared/env.ts";
 import {
-  canAdvanceAfterFailedStart,
   nextAfterFailedStart,
   parseDispatchMode,
   planMorningDispatch,
@@ -167,7 +166,7 @@ Deno.serve(async (req) => {
   const postDataSync = async (
     source: DispatchSourceConfig,
     queue: string[],
-  ): Promise<"started" | "rejected" | "unknown"> => {
+  ): Promise<boolean> => {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
@@ -193,18 +192,18 @@ Deno.serve(async (req) => {
           status: res.status,
           error: errorFromSyncResponse(text, res.status),
         });
-        return canAdvanceAfterFailedStart(res.status) ? "rejected" : "unknown";
+        return false;
       }
 
       dispatched += 1;
-      return "started";
+      return true;
     } catch (err) {
       failures.push({
         sourceConfigId: source.id,
         sourceKey: source.source_key,
         error: getErrorMessage(err),
       });
-      return "unknown";
+      return false;
     }
   };
 
@@ -218,8 +217,8 @@ Deno.serve(async (req) => {
 
   let chained: PlannedStart<DispatchSourceConfig> | null = plan.chained;
   while (chained) {
-    const result = await postDataSync(chained.source, chained.queue);
-    if (result !== "rejected") break;
+    const started = await postDataSync(chained.source, chained.queue);
+    if (started) break;
     chained = nextAfterFailedStart(chained, byId);
   }
 

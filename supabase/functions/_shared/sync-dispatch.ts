@@ -6,12 +6,6 @@ import {
 
 export type DispatchMode = "dispatch" | "watchdog";
 
-// A 5xx or transport failure can arrive after the source started. Starting
-// the next source then could run it alongside an already-accepted chain.
-export function canAdvanceAfterFailedStart(status: number | null): boolean {
-  return status !== null && [400, 401, 403, 404, 409, 422, 429].includes(status);
-}
-
 export interface PlannedStart<T extends SyncSource = SyncSource> {
   source: T;
   queue: string[];

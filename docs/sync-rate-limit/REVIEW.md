@@ -7,7 +7,7 @@ Status: fixed locally; no commit. Base `7660398`, reviewed commit `5e39a63`.
 | Severity | Location | Finding and resolution |
 | --- | --- | --- |
 | HIGH | `supabase/functions/_shared/sync-retry.ts:133` | Retrying a 5xx or network failure can duplicate a live continuation. Fixed: only trace-rate-limit exceptions and HTTP 429 are retried; a non-429 status overrides rate-like response text. |
-| HIGH | `supabase/functions/data-sync-dispatch/index.ts:220` | An ambiguous failed dispatch start could advance the queue while the first chain was already running. Fixed: ambiguous failures stop; known rejections can advance. The existing watchdog may recover an unstarted tail. |
+| HIGH | `supabase/functions/data-sync-dispatch/index.ts:220` | A 5xx or transport failure on a dispatch start may advance the queue while the first chain is already running, as on main. This reviewer-raised follow-up is outside the scope of this fix; the existing watchdog covers stranded sources, subject to its alive and timing rules. |
 | HIGH | `supabase/functions/data-sync-dispatch/index.ts:179` | The chain omitted calls already consumed by dispatch. Fixed: include recorded dispatch timestamps on every start and fallback. |
 | MEDIUM | `supabase/functions/_shared/sync-retry.ts:31` | Expanding the non-retryable 4xx set changed chunk-retry behavior. Fixed: restore the original set. |
 | MEDIUM | `supabase/functions/_shared/trace-budget.ts:6` | Untrusted history was processed without an input-size bound and could retain future skew. Fixed: reject oversized arrays, filter invalid/expired/far-future values and clamp small future skew. Sanitized history replaces the untrusted field in run metadata. |
@@ -21,8 +21,7 @@ Remaining limitations: an old-version hop drops history; a light source that une
 ## Files changed
 
 - `data-sync/index.ts`: forward sanitized history, bound stored metadata, and attempt continuation failure reporting independently.
-- `data-sync-dispatch/index.ts`: record dispatch calls and stop ambiguous failed starts.
-- `_shared/sync-dispatch.ts` and `_shared/sync-dispatch_test.ts`: rejection classification and tests.
+- `data-sync-dispatch/index.ts`: record dispatch calls while preserving failed-start fallback behavior.
 - `_shared/sync-handoff.ts` and `_shared/sync-handoff_test.ts`: independent failure-report attempts and exactly-once handoff tests.
 - `_shared/sync-internal-call.ts` and `_shared/sync-internal-call_test.ts`: cumulative pacing cap, safe retries, and history aliasing tests.
 - `_shared/sync-retry.ts` and `_shared/sync-retry_test.ts`: rate-limit-only internal retries and original chunk status classification.
