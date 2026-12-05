@@ -4,6 +4,10 @@
     {
       "path": "/api/wiki/alerts/scan",
       "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/wiki/autosave/reindex-stale",
+      "schedule": "*/15 * * * *"
     }
   ]
 }
