@@ -4,7 +4,15 @@ import { NextResponse } from "next/server"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { WIKI_MANAGE_PERMISSION } from "@/lib/wiki"
-import { wikiAutosaveFailure } from "@/lib/wiki-autosave"
+import { redactCronSecrets } from "@/lib/cron-auth"
+import {
+  WIKI_AUTOSAVE_REQUEST_MAX_BYTES,
+  readBoundedRequestJson,
+  wikiAutosaveFailure,
+  wikiEditSeq,
+  wikiMutationOriginAllowed,
+} from "@/lib/wiki-autosave"
+import { reindexWikiAutosavePage } from "@/lib/wiki-autosave-reindex"
 import { performWikiAutosave } from "@/lib/wiki-autosave-server"
 
 export const runtime = "nodejs"
@@ -25,13 +33,28 @@ export async function POST(request: Request) {
   if (!allowed) {
     return NextResponse.json(wikiAutosaveFailure("forbidden"), { status: 403 })
   }
+  if (!wikiMutationOriginAllowed(request)) {
+    return NextResponse.json(wikiAutosaveFailure("forbidden"), { status: 403 })
+  }
 
-  const body = (await request.json().catch(() => null)) as {
-    nodeId?: unknown
-    expectedVersion?: unknown
-    blocks?: unknown
-    editorSessionId?: unknown
-  } | null
+  const parsed = await readBoundedRequestJson(request, WIKI_AUTOSAVE_REQUEST_MAX_BYTES)
+  if (!parsed.ok) {
+    return NextResponse.json(
+      wikiAutosaveFailure(parsed.reason === "too_large" ? "too_large" : "invalid"),
+      { status: parsed.reason === "too_large" ? 413 : 400 }
+    )
+  }
+  const body =
+    parsed.value && typeof parsed.value === "object"
+      ? (parsed.value as {
+          nodeId?: unknown
+          expectedVersion?: unknown
+          blocks?: unknown
+          editorSessionId?: unknown
+          editSeq?: unknown
+          reindex?: unknown
+        })
+      : null
   if (!body) {
     return NextResponse.json(wikiAutosaveFailure("invalid"), { status: 400 })
   }
@@ -45,6 +68,7 @@ export async function POST(request: Request) {
       blocks: body.blocks,
       editorSessionId:
         typeof body.editorSessionId === "string" ? body.editorSessionId : "",
+      editSeq: wikiEditSeq(body.editSeq),
     },
     rpc: async (args) => {
       const { data, error } = await supabase.rpc("autosave_wiki_page", args)
@@ -52,6 +76,18 @@ export async function POST(request: Request) {
     },
     revalidate: () => revalidatePath("/wiki", "layout"),
   })
+  if (result.ok && body.reindex === true && typeof body.nodeId === "string") {
+    try {
+      await reindexWikiAutosavePage({ nodeId: body.nodeId, reason: "session_end" })
+    } catch (error) {
+      const message = redactCronSecrets(
+        error instanceof Error ? error.message : "Unknown error"
+      )
+      console.error("Wiki autosave session reindex failed", {
+        message: message.slice(0, 300),
+      })
+    }
+  }
   const status = result.ok
     ? 200
     : result.code === "forbidden"

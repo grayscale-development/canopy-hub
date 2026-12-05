@@ -7,8 +7,9 @@ export default async function WikiAutosaveHarnessPage({
 }: {
   searchParams: Promise<{ state?: string }>
 }) {
-  // Production builds replace NODE_ENV and never render the harness.
-  // The route answers 404. Dev and test servers render it for screenshots.
+  // Next includes this file only when WIKI_AUTOSAVE_SCREENSHOTS=1, because
+  // its extension is `harness.tsx`. A normal production build has no route.
+  // This check is a second gate if that env var was set for a production build.
   if (process.env.NODE_ENV === "production") notFound()
   const { WikiAutosaveHarness } = await import("./harness")
   const params = await searchParams

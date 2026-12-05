@@ -6,6 +6,7 @@ export type WikiAutosaveLeaveRequest = {
 type WikiAutosaveGuardHandlers = {
   shouldWarn: () => boolean
   flush: () => Promise<"saved" | "clean" | "blocked">
+  beacon?: () => void
 }
 
 let handlers: WikiAutosaveGuardHandlers | null = null
@@ -31,6 +32,15 @@ export function onWikiAutosaveConfirm(
 
 export function armWikiAutosaveBypass() {
   bypass = true
+}
+
+export function wikiAutosaveShouldWarn() {
+  return Boolean(handlers?.shouldWarn())
+}
+
+/** Best-effort save when the browser is already leaving (Back, page hide). */
+export function beaconWikiAutosave() {
+  handlers?.beacon?.()
 }
 
 /** Clears the singleton so component tests do not leak a bypass or handler. */

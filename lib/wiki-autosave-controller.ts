@@ -13,6 +13,7 @@ export type WikiAutosaveSaveInput = {
   blocks: unknown
   expectedVersion: number
   editorSessionId: string
+  editSeq: number
 }
 
 export type WikiAutosaveFlushResult = "saved" | "clean" | "blocked"
@@ -58,6 +59,7 @@ export function createWikiAutosaveController(options: {
   let savedAt: number | null = null
   let latestBlocks: unknown = []
   let lastSavedJson: string | null = null
+  let editSeq = 0
   let running: Promise<void> | null = null
   let rerun = false
   let idleTimer: Timer | null = null
@@ -131,12 +133,25 @@ export function createWikiAutosaveController(options: {
   }
 
   async function performOnce(): Promise<"ok" | "stop" | "retry" | "clean"> {
-    if (!dirty) return "clean"
+    if (!dirty) {
+      // Undo back to the last saved body used to leave phase on "retrying"
+      // with no timer, which kept the leave warning up.
+      if (phase === "retrying" || phase === "offline") {
+        cancelRetry()
+        attempt = 0
+        phase = "saved"
+        message = ""
+        retryable = false
+        emit()
+      }
+      return "clean"
+    }
     if (!isOnline()) {
       scheduleRetry("offline")
       return "retry"
     }
     const snapshotBlocks = JSON.parse(JSON.stringify(latestBlocks)) as unknown
+    const snapshotSeq = editSeq
     const json = JSON.stringify(snapshotBlocks)
     if (new TextEncoder().encode(json).length > WIKI_AUTOSAVE_MAX_BYTES) {
       stopped = true
@@ -156,6 +171,7 @@ export function createWikiAutosaveController(options: {
         blocks: snapshotBlocks,
         expectedVersion: version,
         editorSessionId: sessionId,
+        editSeq: snapshotSeq,
       })
     } catch (error) {
       result = classifyWikiAutosaveError(error, isOnline())
@@ -231,12 +247,13 @@ export function createWikiAutosaveController(options: {
       }
     },
     noteChange(blocks: unknown) {
+      editSeq += 1
       latestBlocks = blocks
       const json = JSON.stringify(blocks)
       if (json === lastSavedJson) {
         dirty = false
         cancelIdle()
-        if (!running && !stopped && phase !== "retrying" && phase !== "offline") {
+        if (!running && !stopped && phase !== "conflict" && phase !== "failed") {
           cancelRetry()
           attempt = 0
           phase = "saved"
@@ -255,6 +272,23 @@ export function createWikiAutosaveController(options: {
       message = ""
       retryable = false
       armIdle()
+      emit()
+    },
+    acceptServer(nextVersion: number, blocks: unknown) {
+      cancelIdle()
+      cancelRetry()
+      stopped = false
+      attempt = 0
+      version = nextVersion
+      revisionId = null
+      latestBlocks = blocks
+      lastSavedJson = JSON.stringify(blocks)
+      dirty = false
+      rerun = false
+      phase = "saved"
+      savedAt = null
+      message = ""
+      retryable = false
       emit()
     },
     adoptBaseline(blocks: unknown) {
@@ -307,7 +341,12 @@ export function createWikiAutosaveController(options: {
         blocks: latestBlocks,
         expectedVersion: version,
         editorSessionId: sessionId,
+        editSeq,
       }
+    },
+    /** Strict Mode runs effect cleanup and then setup again on the same object. */
+    revive() {
+      stopped = false
     },
     destroy() {
       stopped = true

@@ -2,12 +2,12 @@
 
 import * as React from "react"
 
-import { autosaveWikiPageAction } from "@/app/wiki/autosave-actions"
 import { createWikiAutosaveController } from "@/lib/wiki-autosave-controller"
 import { registerWikiAutosaveHandlers } from "@/lib/wiki-autosave-guard"
 import {
   WIKI_AUTOSAVE_KEEPALIVE_BYTES,
   WIKI_REINDEX_THROTTLE_MS,
+  postWikiAutosave,
   postWikiAutosaveJson,
   type WikiAutosaveResult,
 } from "@/lib/wiki-autosave"
@@ -28,7 +28,9 @@ export function useWikiAutosave({
       createWikiAutosaveController({
         initialVersion,
         editorSessionId,
-        save: (input) => autosaveWikiPageAction({ nodeId, ...input }),
+        // The route drops the cache without pushing a new RSC payload into this
+        // editor. A Server Action revalidate would remount BlockNote.
+        save: (input) => postWikiAutosave({ nodeId, ...input }),
         schedule: (ms, fn) => {
           const id = window.setTimeout(fn, ms)
           return { cancel: () => window.clearTimeout(id) }
@@ -43,7 +45,21 @@ export function useWikiAutosave({
   const [snapshot, setSnapshot] = React.useState(() => controller.getSnapshot())
 
   React.useEffect(() => controller.subscribe(setSnapshot), [controller])
-  React.useEffect(() => () => controller.destroy(), [controller])
+  React.useEffect(() => {
+    controller.revive()
+    return () => {
+      // Take the snapshot before destroy() sets stopped. A later pagehide
+      // beacon of the same body is an idempotent replay.
+      const input = controller.getSaveInput()
+      if (input) {
+        const body = JSON.stringify({ nodeId, ...input, reindex: true })
+        if (new TextEncoder().encode(body).length <= WIKI_AUTOSAVE_KEEPALIVE_BYTES) {
+          postWikiAutosaveJson("/api/wiki/autosave", body, true)
+        }
+      }
+      controller.destroy()
+    }
+  }, [controller, nodeId])
 
   React.useEffect(() => {
     controller.setSessionId(editorSessionId)
@@ -54,8 +70,15 @@ export function useWikiAutosave({
     return registerWikiAutosaveHandlers({
       shouldWarn: () => controller.getSnapshot().shouldWarn,
       flush: () => controller.flush(),
+      beacon: () => {
+        const input = controller.getSaveInput()
+        if (!input) return
+        const body = JSON.stringify({ nodeId, ...input, reindex: true })
+        if (new TextEncoder().encode(body).length > WIKI_AUTOSAVE_KEEPALIVE_BYTES) return
+        postWikiAutosaveJson("/api/wiki/autosave", body, true)
+      },
     })
-  }, [controller, enabled])
+  }, [controller, enabled, nodeId])
 
   React.useEffect(() => {
     if (!snapshot.savedRecently) return
@@ -101,28 +124,42 @@ export function useWikiAutosave({
     }
     const onHidden = () => {
       if (document.visibilityState !== "hidden") return
-      void controller.flush()
-      reindex("session_end")
+      // Tab switches are not a session end. Index after the flush, and let
+      // the 5-minute throttle skip a burst of hides.
+      void controller.flush().finally(() => reindex("interval"))
     }
     const onPageHide = () => {
-      reindex("session_end")
       const input = controller.getSaveInput()
-      if (!input) return
-      const body = JSON.stringify({ nodeId, ...input })
-      if (new TextEncoder().encode(body).length > WIKI_AUTOSAVE_KEEPALIVE_BYTES) {
-        void controller.flush()
+      if (!input) {
+        reindex("session_end")
         return
       }
+      const body = JSON.stringify({ nodeId, ...input, reindex: true })
+      if (new TextEncoder().encode(body).length > WIKI_AUTOSAVE_KEEPALIVE_BYTES) {
+        void controller.flush().finally(() => reindex("session_end"))
+        return
+      }
+      // One request so the server indexes the body it just committed.
       postWikiAutosaveJson("/api/wiki/autosave", body, true)
     }
     document.addEventListener("visibilitychange", onHidden)
     window.addEventListener("pagehide", onPageHide)
     const interval = window.setInterval(() => reindex("interval"), WIKI_REINDEX_THROTTLE_MS)
     return () => {
+      const input = controller.getSaveInput()
+      if (input) {
+        const body = JSON.stringify({ nodeId, ...input, reindex: true })
+        if (new TextEncoder().encode(body).length > WIKI_AUTOSAVE_KEEPALIVE_BYTES) {
+          void controller.flush()
+        } else {
+          postWikiAutosaveJson("/api/wiki/autosave", body, true)
+        }
+      } else {
+        reindex("session_end")
+      }
       document.removeEventListener("visibilitychange", onHidden)
       window.removeEventListener("pagehide", onPageHide)
       window.clearInterval(interval)
-      reindex("session_end")
     }
   }, [controller, enabled, nodeId])
 
@@ -130,6 +167,7 @@ export function useWikiAutosave({
     snapshot,
     noteChange: controller.noteChange,
     adoptBaseline: controller.adoptBaseline,
+    acceptServer: controller.acceptServer,
     flush: controller.flush,
   }
 }

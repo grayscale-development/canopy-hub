@@ -25,7 +25,7 @@ There is no change-note field in the editor. `saveWikiPageAction` accepts `chang
 | Identical-page alert | `app_private.apply_identical_wiki_alert` | Archives the target when `current_revision_id` still equals the ids stored on the open alert. It does not rewrite page body. |
 | Link rewrite | `app_private.apply_wiki_link_rewrite` and `scripts/wiki-link-rollback.sql` | Stores `old_revision_id` / `new_revision_id`. Rollback refuses when the pointer moved. |
 | Import | `app/api/wiki/import/route.ts` | Inserts a revision and moves the pointer. |
-| Alerts | `app/api/wiki/alerts/scan/route.ts`, `lib/wiki-alert-scan.ts` | Daily cron (`vercel.json`, `0 13 * * *`). No save path calls the scan. |
+| Alerts | `app/api/wiki/alerts/scan/route.ts`, `lib/wiki-alert-scan.ts` | Daily crons in `vercel.json` (`30 14 * * *` and `30 15 * * *`, matching `origin/release/2.2.5`). No save path calls the scan. |
 | Body size | `next.config.mjs` | Framework Server Action limit is `260mb`. The old default was 1 MB; the wiki-save work raised it so a large page can still save. |
 | Editor chrome | `components/wiki/wiki-edit-mode.tsx`, `components/wiki/wiki-navigation-shell.tsx` | Editor Mode is a client switch. Below the `lg` breakpoint the page tree, that switch, and wiki controls sit in a left `Sheet` (`WikiPagesDrawer`). |
 | Permissions | `public.user_has_permission_code` | `wiki.manage` is the non-beta check used by `apply_wiki_reviewed_revision`. |
@@ -40,18 +40,18 @@ There is no change-note field in the editor. `saveWikiPageAction` accepts `chang
 2. The manual **Save Changes** button is removed. The status pill keeps the same fixed corner (`data-milo-avoid="bottom-right"`). **Save tags** is unchanged. `saveWikiPageAction` stays in `app/wiki/actions.ts` untouched so the retire-beta branch can edit that file without overlapping this work. The editor stops calling it.
 3. Optimistic concurrency is `wiki_nodes.content_version bigint not null default 0`. A `BEFORE UPDATE` trigger increments it whenever `current_revision_id` changes. In-place coalesce increments it in the same statement, because the pointer does not change and the trigger would not fire.
 4. Coalesce window is **10 minutes from `wiki_page_revisions.created_at`**, not from the last keystroke. A continuous session still cuts a new history row every 10 minutes. Anchoring on the last keystroke would let one row grow for hours.
-5. Milo reindex does **not** run inside autosave. Non-editors still read the new revision on the next request. `revalidatePath("/wiki", "layout")` runs on every successful save. That call only drops the Next.js cache; it does not embed.
-6. Autosave checks `wiki.manage` only, in SQL and again in the server action. It does not check `beta.1`. After retire-beta lands, that matches Save. Until then, a manager who still lacks `beta.1` can autosave but cannot use the old action. Both behaviors meet in 2.2.5.
+5. Milo reindex does **not** run inside a normal autosave. The open editor posts to `POST /api/wiki/autosave`, not the server action. `revalidatePath("/wiki", "layout")` in that route drops the Next.js cache and does not push a new RSC payload into the editor, so BlockNote stays mounted. A pagehide beacon may set `reindex: true`; the route indexes only after the save commits. Non-editors still read the new revision on the next request.
+6. Autosave checks `wiki.manage` only, in SQL and again in the route (and in `autosaveWikiPageAction` if something still calls it). It does not check `beta.1`. After retire-beta lands, that matches Save. Until then, a manager who still lacks `beta.1` can autosave but cannot use the old action. Both behaviors meet in 2.2.5.
 
 ## Autosave protocol
 
-`app/wiki/autosave-actions.ts` exports `autosaveWikiPageAction`. Shared helpers live under `lib/`. The action:
+The editor posts to `POST /api/wiki/autosave`. `app/wiki/autosave-actions.ts` still exports `autosaveWikiPageAction` with the same checks. Shared helpers live under `lib/`. The route:
 
 1. Requires a signed-in user with `wiki.manage`. Otherwise `{ ok: false, code: "forbidden", retryable: false }`. No redirect.
-2. Parses blocks. A non-array is `invalid` (not retryable). UTF-8 size above **32 MB** is `too_large` (not retryable). The framework limit remains 260 MB, so this ceiling fails closed with a clear message before a multi-megabyte retry loop. A platform 413 or a message that says the body exceeded the limit is also not retryable. This does **not** bring back the old 1 MB rejection. A 200 KB page and today's larger pages still save.
+2. Requires `content-type: application/json` and a same-origin `Sec-Fetch-Site`, or an `Origin` whose host matches the `Host` header or the request URL. Parses blocks only after that and after auth. A non-array is `invalid` (not retryable). UTF-8 size above **32 MB** is `too_large` (not retryable). The app also rejects a request body above 32 MB plus 64 KB before parse. Vercel rejects function bodies over 4.5 MB before this code runs, so a page between 4.5 MB and 32 MB fails at the platform. A 200 KB page still saves. HTTP 413 is not retryable.
 3. Computes plain text with `blockNoteToPlainText`.
 4. Calls `public.autosave_wiki_page` as the user (so `auth.uid()` is set).
-5. On success, `revalidatePath("/wiki", "layout")`.
+5. On success, `revalidatePath("/wiki", "layout")`. A second request from the same editor session is a success, not a conflict, when the blocks and plain text already match the current revision, or when `editSeq` is older than the sequence stored on that revision. A higher `editSeq` from that same session applies even if `content_version` moved because this session just wrote. A different session still conflicts. Archived pages and non-pages return `not_found` and do not write.
 
 The client controller (`lib/wiki-autosave-controller.ts`):
 
@@ -140,8 +140,8 @@ Autosave does not call `indexWikiPage` or `scanWikiAlerts`.
 | --- | --- |
 | Successful autosave | No index. `revalidatePath("/wiki", "layout")` only. |
 | Interval while the editor is open | Client calls `POST /api/wiki/autosave/reindex` with `{ reason: "interval" }` at most every 5 minutes. The server skips the embed when `knowledge_indexed_at` is newer than 5 minutes or the indexed version already matches. |
-| Session end | Leaving Editor Mode, unmount, route change, or `pagehide` sends `navigator.sendBeacon` (fallback `fetch` with `keepalive`) with `{ reason: "session_end" }`. Session end ignores the 5-minute throttle and indexes if the version is ahead. |
-| Abandoned tab | `GET/POST /api/wiki/autosave/reindex-stale` on a **15-minute** Vercel cron. `CRON_SECRET` bearer, timing-safe compare. Lists up to 20 pages whose `content_version` differs from `indexed_content_version`, status is not archived, and `updated_at` is older than 2 minutes. |
+| Session end | `pagehide` sends one keepalive POST to `/api/wiki/autosave` with `reindex: true` when a save is still pending, so the index runs after that commit. A clean hide sends `{ reason: "session_end" }` to the reindex route. Tab switch uses `interval` after the flush (the 5-minute throttle applies). `claim_wiki_reindex` stops a second embed while one is in progress. |
+| Abandoned tab | `GET/POST /api/wiki/autosave/reindex-stale` on a **15-minute** Vercel Pro cron (`*/15` is valid on Pro; Hobby allows daily only). The alerts-style job gate must be on, then a bearer matching `CRON_SECRET` or `CANOPY_ALERTS_SCAN_SECRET`. Lists at most 20 pages whose `content_version` differs from `indexed_content_version`, status is not archived, and `updated_at` is older than 2 minutes. Index stamps do not move `updated_at`. |
 
 Max staleness:
 
@@ -215,10 +215,18 @@ Playwright, 1440×900 and 390×844, saved under `docs/wiki-autosave/screenshots/
 - Leave dialog
 - Narrow drawer close guard
 
-The harness route `app/dev/wiki-autosave-harness/page.tsx` renders the real status, dialog, and pages drawer. It calls `notFound()` when `NODE_ENV` is `production`, so production does not serve it. It does not use the shared Supabase stack.
+The screenshot page is `app/dev/wiki-autosave-harness/page.harness.tsx`. Next treats that suffix as a page only when `WIKI_AUTOSAVE_SCREENSHOTS=1` (`next.config.mjs` `pageExtensions`). A normal production build does not compile the route. `notFound()` remains if that variable was set for a production build. Reproduce the screenshots with:
+
+```
+WIKI_AUTOSAVE_SCREENSHOTS=1 corepack pnpm exec next dev --port 3007
+```
+
+Then open `/dev/wiki-autosave-harness?state=saved` (also `saving`, `failed`, `conflict`, `leave`, `drawer`) at 1440×900 and 390×844. The harness does not use the shared Supabase stack. The status chrome did not change in the second review, so the existing screenshots still match.
 
 ## Merge
 
-Parallel branches that land with or before this one: `fix/wiki-alerts-scan`, `fix/wiki-pdf-extract`, `fix/employee-directory`, `feat/retire-beta1`. This branch avoids `app/wiki/actions.ts`. It touches `app/wiki/[[...path]]/page.tsx` only to put `content_version` on the editor `key`, and `components/wiki/wiki-editor.tsx` for the autosave UI. `vercel.json` gains the stale-reindex cron. Trial merges are read-only `git merge-tree` checks, reported with the change.
+Parallel branches that land with or before this one: `fix/wiki-alerts-scan`, `fix/wiki-pdf-extract`, `fix/employee-directory`, `feat/retire-beta1`. This branch avoids `app/wiki/actions.ts`. It touches `app/wiki/[[...path]]/page.tsx` to keep the editor key on `node.id` only (a `content_version` key remounts BlockNote after every save). `components/wiki/wiki-editor.tsx` owns the autosave UI. `vercel.json` gains the stale-reindex cron. Trial merges are read-only `git merge-tree` checks, reported with the change.
 
-`deploy.yml` applies `202612040007_wiki_autosave.sql` on merge to `main`. No manual data step. Set `CRON_SECRET` in Vercel before relying on the 15-minute safety net. Until that secret is present the route returns 401 and session-end indexing still covers clean exits. Abandoned tabs stay stale until the secret is set or someone runs **Run Milo Index**.
+`deploy.yml` applies `202612040007_wiki_autosave.sql` on merge to `main`. The migration sets `indexed_content_version = content_version` on existing rows so the cron does not re-embed the whole wiki, and indexing columns do not move `wiki_nodes.updated_at`. `*/15 * * * *` is a valid Vercel Pro cron (per-minute schedules are allowed on Pro; Hobby is daily only). Each run indexes at most 20 pages.
+
+The stale route stays inert until Zach sets `CANOPY_ALLOW_PRODUCTION_WIKI_REINDEX=true` (or the staging flag) for the matching Supabase project, the same shape as the alerts scan gate. It then accepts `Authorization: Bearer` equal to `CRON_SECRET` or `CANOPY_ALERTS_SCAN_SECRET` (production sets those to the same value; the alerts route compares the alerts secret). Until the flag and a secret are set, the route returns 403 or 401. Session-end indexing still covers clean exits. Abandoned tabs stay stale until the job is enabled or someone runs **Run Milo Index**. Import and merge previews sign `baseContentVersion` (and the source version on a merge) and reject the apply when it moved. `apply_milo_edit` and the other retire-beta functions are not modified. A stored Milo proposal already blocks in-place coalesce.

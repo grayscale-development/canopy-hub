@@ -33,6 +33,19 @@ A continuous session still cuts a new row once the current revision is 10 minute
 
 During a long edit, the browser posts to `/api/wiki/autosave/reindex` every 5 minutes (`reason: "interval"`) and once when the session ends. Interval indexing is skipped when `knowledge_indexed_at` is less than 5 minutes old, or when `indexed_content_version` already matches. Session end ignores the 5-minute throttle and still skips when the indexed version matches. A 10-minute session that keeps changing the page therefore embeds at 5 minutes and at 10 minutes, and embeds again on the way out only if the version moved after that last interval. That is at most 3 `indexWikiPage` calls, against 20 for a save every 30 seconds.
 
-Abandoned tabs are picked up by `/api/wiki/autosave/reindex-stale` on a 15-minute cron. The list only includes pages whose `updated_at` is at least 2 minutes old, and each run indexes at most 20 pages. Max staleness for Milo after a crashed tab is about 20 minutes (15-minute schedule, plus the 2-minute idle gap, plus a bit of schedule slack) once `CRON_SECRET` is set. Until that secret is set in Vercel, the stale route returns 401 and a crashed tab stays unindexed until someone runs Run Milo Index or opens the page and leaves it cleanly. Clean exits still index from the session-end request.
+Abandoned tabs are picked up by `/api/wiki/autosave/reindex-stale` on a 15-minute cron. The list only includes pages whose `updated_at` is at least 2 minutes old, and each run indexes at most 20 pages. Max staleness for Milo after a crashed tab is about 20 minutes (15-minute schedule, plus the 2-minute idle gap, plus a bit of schedule slack) once the job gate and a cron secret are set. Until then the route returns 403 or 401 and a crashed tab stays unindexed until someone runs Run Milo Index or opens the page and leaves it cleanly. Clean exits still index from the session-end request. Index stamps do not move `wiki_nodes.updated_at`.
 
-Wiki alerts are unchanged. Autosave does not call `scanWikiAlerts`. The daily cron stays `0 13 * * *`.
+Wiki alerts are unchanged. Autosave does not call `scanWikiAlerts`. `vercel.json` keeps the release/2.2.5 alert crons (`30 14 * * *` and `30 15 * * *`) and adds the 15-minute reindex cron.
+
+## HTTP round trip
+
+Measured on 4 Dec 2026 against `next start` on `127.0.0.1:3007` after a production build whose inlined `NEXT_PUBLIC_SUPABASE_URL` was `http://127.0.0.1:55448` (anon key `stub-anon-key`). `WIKI_AUTOSAVE_SCREENSHOTS` was unset. A local stub on port **55448** answered `GET /auth/v1/user`, `GET /rest/v1/permissions`, `HEAD /rest/v1/user_permissions` (`Content-Range: */1`, no body), and `POST /rest/v1/rpc/autosave_wiki_page` immediately. The client posted `/api/wiki/autosave` with `content-type: application/json`, `origin: http://127.0.0.1:3007`, and a base64url `sb-127-auth-token` cookie. Each figure is 30 calls after 3 warmup calls. The timer is `performance.now()` around the fetch, including the response body.
+
+| Path | n | p50 (ms) | p95 (ms) | min | avg | max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| HTTP autosave, typical paragraph | 30 | 2.4 | 6.3 | 2.1 | 3.0 | 6.6 |
+| HTTP autosave, ~200 KB paragraph | 30 | 4.1 | 6.7 | 3.7 | 4.4 | 7.0 |
+
+This is app-server time: the route, the permission reads, `revalidatePath("/wiki", "layout")`, and a stub that returns at once. It does not include a browser, a wide-area network, GoTrue, or hosted Supabase. A real save adds those. The request did not set `reindex`, so this number does not include `indexWikiPage`. The Postgres figures above stay the database part of the same save.
+
+Reproduce with `node scripts/measure-wiki-autosave-http.mjs` while that stub build is serving port 3007. The script starts the stub. Do not point it at staging or production.

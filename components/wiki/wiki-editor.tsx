@@ -25,6 +25,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { WikiAutosaveStatus } from "@/components/wiki/wiki-autosave-status"
 import { useWikiAutosave } from "@/components/wiki/use-wiki-autosave"
+import { wikiEditorSessionId } from "@/lib/wiki-autosave"
 import {
   Dialog,
   DialogContent,
@@ -60,27 +61,10 @@ const EMPTY_CONTENT = [
     content: "",
   },
 ]
-function normalizeInitialBlocks(value: unknown) {
+function normalizeInitialBlocks(value: unknown): Block[] {
   return Array.isArray(value) && value.length
     ? (value as Block[])
-    : EMPTY_CONTENT
-}
-
-export function wikiBlocksPlainText(value: unknown): string {
-  if (typeof value === "string") {
-    return value
-  }
-  if (Array.isArray(value)) {
-    return value.map(wikiBlocksPlainText).join("")
-  }
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>
-    if (typeof record.text === "string") {
-      return record.text
-    }
-    return `${wikiBlocksPlainText(record.content)}${wikiBlocksPlainText(record.children)}`
-  }
-  return ""
+    : (EMPTY_CONTENT as unknown as Block[])
 }
 
 export function WikiEditor({
@@ -201,15 +185,14 @@ function WikiEditorMounted({
     return uploadPayload
   }
 
-  const changeBaseline = React.useRef<string | null>(null)
+  const applyingServer = React.useRef(false)
   const editSession = React.useMemo(
     () => ({
-      // A new id each time Editor Mode turns on, so autosaves coalesce per visit.
-      id: canEditPage
-        ? crypto.randomUUID()
-        : "00000000-0000-4000-8000-000000000000",
+      // Stable for this page while Editor Mode stays on. A new tab has its own id.
+      // Turning Editor Mode off deletes it, so the next visit starts a revision.
+      id: wikiEditorSessionId(node.id, canEditPage),
     }),
-    [canEditPage]
+    [canEditPage, node.id]
   )
   const autosave = useWikiAutosave({
     enabled: canEditPage,
@@ -217,6 +200,11 @@ function WikiEditorMounted({
     initialVersion: node.content_version ?? 0,
     editorSessionId: editSession.id,
   })
+  const serverToken = `${revision?.id ?? "none"}:${node.content_version ?? 0}`
+  const appliedServerToken = React.useRef(serverToken)
+  const [loadRequest, setLoadRequest] = React.useState(0)
+  const appliedLoadRequest = React.useRef(0)
+
   const editor = useCreateBlockNote({
     initialContent: normalizeInitialBlocks(revision?.blocks),
     uploadFile: canManage
@@ -228,6 +216,46 @@ function WikiEditorMounted({
       : undefined,
     resolveFileUrl: async (url) => url,
   })
+
+  const adoptBaseline = autosave.adoptBaseline
+  React.useLayoutEffect(() => {
+    // Snapshot the document before the user can edit. A later formatting or
+    // image change is a real edit, even when the plain text is unchanged.
+    adoptBaseline(editor.document)
+  }, [adoptBaseline, editor])
+
+  React.useEffect(() => {
+    const serverVersion = node.content_version ?? 0
+    const snap = autosave.snapshot
+    const changed = serverToken !== appliedServerToken.current
+    const requested = loadRequest !== appliedLoadRequest.current
+    if (!requested && !changed) return
+    const echo = serverVersion === snap.contentVersion
+    // Our own save refreshes the server payload. Do not remount or replace
+    // blocks while the user is still typing, and do not treat that echo as
+    // someone else's edit. Load latest is an explicit request to replace.
+    if (!requested && (snap.shouldWarn || echo)) {
+      if (echo) appliedServerToken.current = serverToken
+      return
+    }
+    const blocks = normalizeInitialBlocks(revision?.blocks)
+    appliedServerToken.current = serverToken
+    appliedLoadRequest.current = loadRequest
+    applyingServer.current = true
+    try {
+      editor.replaceBlocks(editor.document, blocks)
+    } finally {
+      applyingServer.current = false
+    }
+    autosave.acceptServer(serverVersion, editor.document)
+  }, [
+    autosave,
+    editor,
+    loadRequest,
+    node.content_version,
+    revision,
+    serverToken,
+  ])
 
   React.useEffect(() => {
     if (!surface) return
@@ -350,24 +378,8 @@ function WikiEditorMounted({
           theme={resolvedTheme === "dark" ? "dark" : "light"}
           editable={canEditPage}
           onChange={() => {
-            const next = JSON.stringify(editor.document)
-            if (changeBaseline.current === null) {
-              const initialText = wikiBlocksPlainText(
-                normalizeInitialBlocks(revision?.blocks)
-              )
-              const nextText = wikiBlocksPlainText(editor.document)
-              if (nextText === initialText) {
-                // First event is editor initialization / ID normalization.
-                changeBaseline.current = next
-                autosave.adoptBaseline(editor.document)
-                return
-              }
-              // First event already has user content (e.g. paste on a new
-              // page when BlockNote did not emit a mount change).
-              changeBaseline.current = JSON.stringify(
-                normalizeInitialBlocks(revision?.blocks)
-              )
-              autosave.noteChange(editor.document)
+            if (applyingServer.current) {
+              autosave.adoptBaseline(editor.document)
               return
             }
             autosave.noteChange(editor.document)
@@ -429,9 +441,12 @@ function WikiEditorMounted({
           phase={autosave.snapshot.phase}
           savedRecently={autosave.snapshot.savedRecently}
           message={autosave.snapshot.message}
-          plainText={blockNoteToPlainText(editor.document)}
+          getPlainText={() => blockNoteToPlainText(editor.document)}
           onRetry={() => void autosave.flush()}
-          onLoadLatest={() => router.refresh()}
+          onLoadLatest={() => {
+            setLoadRequest((current) => current + 1)
+            router.refresh()
+          }}
         />
       ) : null}
       {state && !state.ok ? (

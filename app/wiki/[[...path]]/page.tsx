@@ -549,7 +549,7 @@ export default async function WikiPage({
                   ) : pageData ? (
                     <div className="flex min-w-0 flex-1 flex-col gap-6">
                       <WikiEditor
-                        key={`${pageData.revision?.id ?? pageData.node.id}:${pageData.node.content_version ?? 0}`}
+                        key={pageData.node.id}
                         node={pageData.node}
                         revision={pageData.revision ?? null}
                         availableTags={wikiTags}

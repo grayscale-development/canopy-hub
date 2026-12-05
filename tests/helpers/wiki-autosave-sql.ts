@@ -24,6 +24,7 @@ type AutosaveRow = {
   content_version?: number | string
   revision_id?: string | null
   coalesced?: boolean
+  idempotent?: boolean
 }
 
 function parseResult(value: unknown): AutosaveRow {
@@ -80,6 +81,9 @@ export function registerWikiAutosaveSqlTests() {
           title text not null default 'Page',
           status text not null default 'published',
           sort_order integer not null default 0,
+          tags text[] not null default '{}',
+          import_content_hash text,
+          short_id bigint,
           current_revision_id uuid,
           created_by uuid,
           updated_by uuid,
@@ -153,15 +157,17 @@ export function registerWikiAutosaveSqlTests() {
       blocks?: unknown
       text?: string
       sessionId?: string
+      editSeq?: number | null
     }) {
       const result = await db.query<{ result: unknown }>(
-        `select public.autosave_wiki_page($1::uuid, $2::bigint, $3::jsonb, $4::text, $5::uuid) as result`,
+        `select public.autosave_wiki_page($1::uuid, $2::bigint, $3::jsonb, $4::text, $5::uuid, $6::bigint) as result`,
         [
           input.nodeId,
           input.version,
           JSON.stringify(input.blocks ?? [{ type: "paragraph", content: "Hello" }]),
           input.text ?? "Hello",
           input.sessionId ?? SESSION,
+          input.editSeq ?? null,
         ]
       )
       return parseResult(result.rows[0]?.result)
@@ -406,14 +412,18 @@ export function registerWikiAutosaveSqlTests() {
         list_auth: boolean
         list_service: boolean
         referenced_auth: boolean
+        claim_auth: boolean
+        claim_service: boolean
       }>(`
         select
-          has_function_privilege('anon', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid)', 'execute') as anon_exec,
-          has_function_privilege('authenticated', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid)', 'execute') as auth_exec,
-          has_function_privilege('public', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid)', 'execute') as public_exec,
+          has_function_privilege('anon', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid,bigint)', 'execute') as anon_exec,
+          has_function_privilege('authenticated', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid,bigint)', 'execute') as auth_exec,
+          has_function_privilege('public', 'public.autosave_wiki_page(uuid,bigint,jsonb,text,uuid,bigint)', 'execute') as public_exec,
           has_function_privilege('authenticated', 'public.list_wiki_pages_needing_reindex(integer)', 'execute') as list_auth,
           has_function_privilege('service_role', 'public.list_wiki_pages_needing_reindex(integer)', 'execute') as list_service,
-          has_function_privilege('authenticated', 'app_private.wiki_revision_is_referenced(uuid)', 'execute') as referenced_auth
+          has_function_privilege('authenticated', 'app_private.wiki_revision_is_referenced(uuid)', 'execute') as referenced_auth,
+          has_function_privilege('authenticated', 'public.claim_wiki_reindex(uuid)', 'execute') as claim_auth,
+          has_function_privilege('service_role', 'public.claim_wiki_reindex(uuid)', 'execute') as claim_service
       `)
       expect(privileges.rows[0]).toEqual({
         anon_exec: false,
@@ -422,6 +432,8 @@ export function registerWikiAutosaveSqlTests() {
         list_auth: false,
         list_service: true,
         referenced_auth: false,
+        claim_auth: false,
+        claim_service: true,
       })
     })
 
@@ -460,6 +472,198 @@ export function registerWikiAutosaveSqlTests() {
       expect(ids).not.toContain(current)
     })
 
+    it("treats a same-session replay as success and applies only a newer edit seq", async () => {
+      const nodeId = "10000000-0000-4000-8000-000000000031"
+      await makePage(nodeId)
+      await asUser(MANAGER)
+      const blocks = [{ type: "paragraph", content: "Same" }]
+      const first = await autosave({
+        nodeId,
+        version: 0,
+        blocks,
+        text: "Same",
+        editSeq: 1,
+      })
+      expect(first).toMatchObject({ ok: true, content_version: 1 })
+      const replay = await autosave({
+        nodeId,
+        version: 0,
+        blocks,
+        text: "Same",
+        editSeq: 1,
+      })
+      expect(replay).toMatchObject({
+        ok: true,
+        idempotent: true,
+        content_version: 1,
+        revision_id: first.revision_id,
+      })
+      expect(await versionOf(nodeId)).toBe(1)
+      expect(await revisionCount(nodeId)).toBe(1)
+
+      const newer = await autosave({
+        nodeId,
+        version: 0,
+        blocks: [{ type: "paragraph", content: "Newer" }],
+        text: "Newer",
+        editSeq: 2,
+      })
+      expect(newer).toMatchObject({
+        ok: true,
+        content_version: 2,
+        coalesced: true,
+        revision_id: first.revision_id,
+      })
+
+      const older = await autosave({
+        nodeId,
+        version: 0,
+        blocks: [{ type: "paragraph", content: "Older" }],
+        text: "Older",
+        editSeq: 1,
+      })
+      expect(older).toMatchObject({
+        ok: true,
+        idempotent: true,
+        content_version: 2,
+      })
+      const stored = await db.query<{ plain_text: string }>(
+        `select plain_text from public.wiki_page_revisions where id = $1::uuid`,
+        [first.revision_id]
+      )
+      expect(stored.rows[0]?.plain_text).toBe("Newer")
+
+      const otherSession = await autosave({
+        nodeId,
+        version: 0,
+        blocks: [{ type: "paragraph", content: "Other tab" }],
+        text: "Other tab",
+        sessionId: SESSION_B,
+        editSeq: 9,
+      })
+      expect(otherSession).toMatchObject({ ok: false, code: "conflict" })
+      expect(stored.rows[0]?.plain_text).toBe("Newer")
+    })
+
+    it("rejects an archived page and keeps index stamps off updated_at", async () => {
+      const nodeId = "10000000-0000-4000-8000-000000000032"
+      await makePage(nodeId)
+      await asUser(MANAGER)
+      await autosave({ nodeId, version: 0, text: "Live", editSeq: 1 })
+      await db.exec("alter table public.wiki_nodes disable trigger trg_wiki_nodes_updated_at")
+      await db.query(
+        `update public.wiki_nodes set updated_at = '2000-01-01T00:00:00Z' where id = $1::uuid`,
+        [nodeId]
+      )
+      await db.exec("alter table public.wiki_nodes enable trigger trg_wiki_nodes_updated_at")
+      const before = await db.query<{
+        updated_at: string
+        content_version: number | string
+      }>(
+        `select updated_at, content_version from public.wiki_nodes where id = $1::uuid`,
+        [nodeId]
+      )
+      await db.query(
+        `update public.wiki_nodes
+         set indexed_content_version = content_version,
+             knowledge_indexed_at = now(),
+             knowledge_index_claimed_at = now()
+         where id = $1::uuid`,
+        [nodeId]
+      )
+      const stamped = await db.query<{ updated_at: string; content_version: number | string }>(
+        `select updated_at, content_version from public.wiki_nodes where id = $1::uuid`,
+        [nodeId]
+      )
+      expect(new Date(stamped.rows[0]!.updated_at).toISOString()).toBe(
+        new Date(before.rows[0]!.updated_at).toISOString()
+      )
+      expect(Number(stamped.rows[0]?.content_version)).toBe(
+        Number(before.rows[0]?.content_version)
+      )
+
+      await db.query(
+        `update public.wiki_nodes set status = 'archived' where id = $1::uuid`,
+        [nodeId]
+      )
+      const archived = await db.query<{
+        updated_at: string
+        content_version: number | string
+      }>(
+        `select updated_at, content_version from public.wiki_nodes where id = $1::uuid`,
+        [nodeId]
+      )
+      expect(new Date(archived.rows[0]!.updated_at).toISOString()).not.toBe(
+        new Date(before.rows[0]!.updated_at).toISOString()
+      )
+      expect(Number(archived.rows[0]?.content_version)).toBe(
+        Number(before.rows[0]?.content_version)
+      )
+      const denied = await autosave({ nodeId, version: 1, text: "After archive" })
+      expect(denied).toMatchObject({ ok: false, code: "not_found" })
+      expect(await revisionCount(nodeId)).toBe(1)
+    })
+
+    it("claims one reindex at a time and hides the claim from authenticated", async () => {
+      const nodeId = "10000000-0000-4000-8000-000000000033"
+      await makePage(nodeId)
+      await db.query(
+        `update public.wiki_nodes
+         set content_version = 2, indexed_content_version = 1
+         where id = $1::uuid`,
+        [nodeId]
+      )
+      const first = await db.query<{ result: { claimed?: boolean; reason?: string } }>(
+        `select public.claim_wiki_reindex($1::uuid) as result`,
+        [nodeId]
+      )
+      const claim = parseResult(first.rows[0]?.result)
+      expect(claim).toMatchObject({ claimed: true })
+      const second = await db.query<{ result: unknown }>(
+        `select public.claim_wiki_reindex($1::uuid) as result`,
+        [nodeId]
+      )
+      expect(parseResult(second.rows[0]?.result)).toMatchObject({
+        claimed: false,
+        reason: "in_progress",
+      })
+      const stampedAt = await db.query<{ updated_at: string }>(
+        `select updated_at from public.wiki_nodes where id = $1::uuid`,
+        [nodeId]
+      )
+      await db.query(
+        `update public.wiki_nodes
+         set indexed_content_version = content_version,
+             knowledge_indexed_at = now()
+         where id = $1::uuid`,
+        [nodeId]
+      )
+      const current = await db.query<{ result: unknown }>(
+        `select public.claim_wiki_reindex($1::uuid) as result`,
+        [nodeId]
+      )
+      expect(parseResult(current.rows[0]?.result)).toMatchObject({
+        claimed: false,
+        reason: "current",
+      })
+      const after = await db.query<{ updated_at: string }>(
+        `select updated_at from public.wiki_nodes where id = $1::uuid`,
+        [nodeId]
+      )
+      expect(new Date(after.rows[0]!.updated_at).toISOString()).toBe(
+        new Date(stampedAt.rows[0]!.updated_at).toISOString()
+      )
+
+      await db.exec("set role authenticated")
+      try {
+        await expect(
+          db.query(`select public.claim_wiki_reindex($1::uuid)`, [nodeId])
+        ).rejects.toThrow(/permission denied/i)
+      } finally {
+        await db.exec("reset role")
+      }
+    })
+
     it("lets an authenticated manager call the wrapper", async () => {
       const nodeId = "10000000-0000-4000-8000-000000000030"
       await makePage(nodeId)
@@ -483,11 +687,26 @@ export function registerWikiAutosaveSqlTests() {
           create schema auth; create schema app_private;
           create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
           create function public.user_has_permission_code(uuid, text) returns boolean language sql stable as $$ select true $$;
+          create function public.set_updated_at()
+          returns trigger language plpgsql as $$
+          begin
+            new.updated_at = now();
+            return new;
+          end;
+          $$;
           create table public.wiki_nodes (
             id uuid primary key,
+            parent_id uuid,
             type text not null,
+            slug text not null default 'page',
+            title text not null default 'Page',
             status text not null default 'published',
+            sort_order integer not null default 0,
+            tags text[] not null default '{}',
+            import_content_hash text,
+            short_id bigint,
             current_revision_id uuid,
+            updated_by uuid,
             updated_at timestamptz not null default now(),
             content_version bigint not null default 0
           );
@@ -513,8 +732,12 @@ export function registerWikiAutosaveSqlTests() {
           from information_schema.columns
           where table_schema = 'public'
             and (
-              (table_name = 'wiki_nodes' and column_name in ('content_version', 'indexed_content_version', 'knowledge_indexed_at'))
-              or (table_name = 'wiki_page_revisions' and column_name in ('editor_session_id', 'updated_at'))
+              (table_name = 'wiki_nodes' and column_name in (
+                'content_version', 'indexed_content_version', 'knowledge_indexed_at', 'knowledge_index_claimed_at'
+              ))
+              or (table_name = 'wiki_page_revisions' and column_name in (
+                'editor_session_id', 'updated_at', 'editor_edit_seq'
+              ))
             )
         `)
         expect(columns.rows).toEqual([])
@@ -526,7 +749,9 @@ export function registerWikiAutosaveSqlTests() {
             'autosave_wiki_page',
             'wiki_revision_is_referenced',
             'list_wiki_pages_needing_reindex',
-            'bump_wiki_content_version'
+            'bump_wiki_content_version',
+            'claim_wiki_reindex',
+            'wiki_nodes_set_updated_at'
           )
         `)
         expect(functions.rows).toEqual([])

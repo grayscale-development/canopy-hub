@@ -1,9 +1,31 @@
 export const WIKI_AUTOSAVE_IDLE_MS = 1600
 export const WIKI_AUTOSAVE_MAX_BYTES = 33_554_432
+export const WIKI_AUTOSAVE_REQUEST_MAX_BYTES = WIKI_AUTOSAVE_MAX_BYTES + 65_536
+export const WIKI_REINDEX_REQUEST_MAX_BYTES = 4_096
 export const WIKI_AUTOSAVE_BACKOFF_CAP_MS = 30_000
 export const WIKI_AUTOSAVE_SAVED_RECENTLY_MS = 5000
 export const WIKI_REINDEX_THROTTLE_MS = 5 * 60 * 1000
 export const WIKI_AUTOSAVE_KEEPALIVE_BYTES = 60_000
+
+const NIL_EDITOR_SESSION = "00000000-0000-4000-8000-000000000000"
+const editorSessions = new Map<string, string>()
+
+/** One id per page per tab. Editor Mode off starts a new one. Tabs do not share it. */
+export function wikiEditorSessionId(nodeId: string, editing: boolean) {
+  if (!editing) {
+    editorSessions.delete(nodeId)
+    return NIL_EDITOR_SESSION
+  }
+  const current = editorSessions.get(nodeId)
+  if (current) return current
+  const id = crypto.randomUUID()
+  editorSessions.set(nodeId, id)
+  return id
+}
+
+export function resetWikiEditorSessionsForTests() {
+  editorSessions.clear()
+}
 
 export type WikiAutosaveCode =
   | "forbidden"
@@ -94,12 +116,21 @@ export function classifyWikiAutosaveError(
   if (!online) return wikiAutosaveFailure("offline")
   const message = error instanceof Error ? error.message : String(error ?? "")
   const lower = message.toLowerCase()
+  // A deploy changes Server Action ids. That response is not a transient
+  // outage, so retrying it forever never saves. The editor posts to the
+  // stable route; this covers any caller still on the action.
   if (
-    lower.includes("413") ||
-    lower.includes("body exceeded") ||
-    lower.includes("too large") ||
-    lower.includes("payload")
+    lower.includes("failed to find server action") ||
+    lower.includes("was not found on the server") ||
+    lower.includes("unexpected response was received")
   ) {
+    return {
+      ...wikiAutosaveFailure("invalid"),
+      retryable: false,
+      message: "Reload the page to keep saving.",
+    }
+  }
+  if (lower.includes("body exceeded") || lower.includes("too large")) {
     return wikiAutosaveFailure("too_large")
   }
   if (
@@ -171,6 +202,30 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value)
 }
 
+export function wikiEditSeq(value: unknown) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    return null
+  }
+  return value
+}
+
+export async function readBoundedRequestJson(request: Request, maxBytes: number) {
+  const declared = Number(request.headers.get("content-length") ?? "")
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { ok: false as const, reason: "too_large" as const }
+  }
+  const text = await request.text()
+  if (new TextEncoder().encode(text).length > maxBytes) {
+    return { ok: false as const, reason: "too_large" as const }
+  }
+  if (!text) return { ok: false as const, reason: "invalid" as const }
+  try {
+    return { ok: true as const, value: JSON.parse(text) as unknown }
+  } catch {
+    return { ok: false as const, reason: "invalid" as const }
+  }
+}
+
 export function isAppNavigationClick(event: {
   defaultPrevented: boolean
   button: number
@@ -229,6 +284,62 @@ export async function copyWikiAutosaveText(text: string) {
     throw new Error("Clipboard is unavailable")
   }
   await clipboard.writeText(text)
+}
+
+/** Browser check for the autosave and session-reindex routes. */
+export function wikiMutationOriginAllowed(request: Request) {
+  const contentType = request.headers.get("content-type") ?? ""
+  if (!contentType.toLowerCase().includes("application/json")) return false
+  const site = (request.headers.get("sec-fetch-site") ?? "").toLowerCase()
+  if (site === "same-origin" || site === "none") return true
+  const origin = request.headers.get("origin")
+  if (!origin) return false
+  let originValue: URL
+  try {
+    originValue = new URL(origin)
+  } catch {
+    return false
+  }
+  // `next start` rewrites request.url to http://localhost even when the
+  // socket and Host header are 127.0.0.1. Trust the Host the client used.
+  const host = (request.headers.get("host") ?? "").toLowerCase()
+  if (host && originValue.host.toLowerCase() === host) return true
+  try {
+    return originValue.origin === new URL(request.url).origin
+  } catch {
+    return false
+  }
+}
+
+export async function postWikiAutosave(body: unknown): Promise<WikiAutosaveResult> {
+  const online = typeof navigator === "undefined" ? true : navigator.onLine
+  let response: Response
+  try {
+    response = await fetch("/api/wiki/autosave", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+      credentials: "same-origin",
+    })
+  } catch (error) {
+    return classifyWikiAutosaveError(error, online)
+  }
+  let payload: unknown = null
+  try {
+    payload = await response.json()
+  } catch {
+    payload = null
+  }
+  if (payload && typeof payload === "object" && "ok" in payload) {
+    return payload as WikiAutosaveResult
+  }
+  if (response.status === 413) return wikiAutosaveFailure("too_large")
+  if (response.status === 401 || response.status === 403) {
+    return wikiAutosaveFailure("forbidden")
+  }
+  if (response.status === 409) return wikiAutosaveFailure("conflict")
+  if (response.status === 400) return wikiAutosaveFailure("invalid")
+  return wikiAutosaveFailure(online ? "unavailable" : "offline")
 }
 
 export function postWikiAutosaveJson(url: string, body: string, keepalive: boolean) {

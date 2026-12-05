@@ -19,6 +19,7 @@ export function WikiAutosaveStatus({
   savedRecently = false,
   message = "",
   plainText = "",
+  getPlainText,
   onRetry,
   onLoadLatest,
 }: {
@@ -26,6 +27,7 @@ export function WikiAutosaveStatus({
   savedRecently?: boolean
   message?: string
   plainText?: string
+  getPlainText?: () => string
   onRetry?: () => void
   onLoadLatest?: () => void
 }) {
@@ -34,10 +36,12 @@ export function WikiAutosaveStatus({
   const [copyState, setCopyState] = React.useState("")
   const label = wikiAutosaveLabel(phase, savedRecently, message)
   const retry = phase === "offline" || phase === "retrying"
+  const announce =
+    phase === "failed" || phase === "offline" || phase === "conflict" || phase === "retrying"
 
   async function copy() {
     try {
-      await copyWikiAutosaveText(plainText)
+      await copyWikiAutosaveText(getPlainText ? getPlainText() : plainText)
       setCopyState("Copied")
     } catch {
       setCopyState("Could not copy")
@@ -74,7 +78,10 @@ export function WikiAutosaveStatus({
         data-milo-avoid="bottom-right"
         className="fixed inset-x-3 bottom-6 z-40 flex min-h-11 flex-wrap items-center gap-2 rounded-lg bg-background p-2 shadow-xl sm:inset-x-auto sm:right-6"
       >
-        <p aria-live="polite" className="min-w-0 flex-1 px-2 text-sm text-muted-foreground">
+        <p
+          aria-live={announce ? "polite" : "off"}
+          className="min-w-0 flex-1 px-2 text-sm text-muted-foreground"
+        >
           {label}
         </p>
         {retry && onRetry ? (

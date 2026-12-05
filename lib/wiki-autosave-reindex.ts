@@ -8,7 +8,11 @@ import {
   type WikiNodeRow,
 } from "@/lib/wiki"
 import { archiveKnowledgeSource, indexWikiPage } from "@/lib/wiki-ai"
-import { applyWikiReindex, type WikiReindexReason } from "@/lib/wiki-autosave"
+import {
+  applyWikiReindex,
+  wikiReindexDecision,
+  type WikiReindexReason,
+} from "@/lib/wiki-autosave"
 import { buildNumericWikiPath } from "@/lib/wiki-paths"
 
 const NODE_COLUMNS =
@@ -50,6 +54,30 @@ export async function reindexWikiAutosavePage({
     node.indexed_content_version == null
       ? null
       : asNumber(node.indexed_content_version)
+  const preliminary = wikiReindexDecision({
+    reason,
+    contentVersion,
+    indexedContentVersion,
+    knowledgeIndexedAt: node.knowledge_indexed_at ?? null,
+    now,
+  })
+  if (preliminary !== "index") {
+    return { ok: true as const, status: preliminary }
+  }
+
+  const { data: claimData, error: claimError } = await admin.rpc("claim_wiki_reindex", {
+    p_node_id: nodeId,
+  })
+  if (claimError) throw new Error(claimError.message)
+  const claim =
+    claimData && typeof claimData === "object"
+      ? (claimData as { claimed?: boolean; reason?: string })
+      : null
+  if (!claim?.claimed) {
+    const reasonText = claim?.reason === "current" ? "current" : "throttled"
+    return { ok: true as const, status: reasonText as "current" | "throttled" }
+  }
+
   const outcome = await applyWikiReindex({
     reason,
     contentVersion,
@@ -102,13 +130,16 @@ export async function reindexStaleWikiPages(limit = 20) {
     const nodeId = typeof row?.id === "string" ? row.id : ""
     if (!nodeId) continue
     try {
-      await reindexWikiAutosavePage({ nodeId, reason: "safety_net" })
-      indexed += 1
+      const result = await reindexWikiAutosavePage({ nodeId, reason: "safety_net" })
+      if (result.ok && result.status === "indexed") indexed += 1
     } catch (reindexError) {
       failed += 1
       const message =
         reindexError instanceof Error ? reindexError.message : "Unknown error"
-      console.error("Wiki autosave reindex failed", { nodeId, message })
+      console.error("Wiki autosave reindex failed", {
+        nodeId,
+        message: message.slice(0, 300),
+      })
     }
   }
   return { indexed, failed, listed: rows.length }

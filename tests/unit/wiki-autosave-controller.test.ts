@@ -58,6 +58,7 @@ function controller(options: {
     blocks: unknown
     expectedVersion: number
     editorSessionId: string
+    editSeq: number
   }) => Promise<WikiAutosaveResult>
   time: ReturnType<typeof clock>
   online?: () => boolean
@@ -226,5 +227,41 @@ describe("wiki autosave controller", () => {
     conflictHeld.noteChange([{ text: "more" }])
     await conflictClock.advance(60_000)
     expect(conflictSave).toHaveBeenCalledTimes(2)
+  })
+
+  it("sends an increasing edit sequence and clears a retry after undo", async () => {
+    const time = clock()
+    const save = vi.fn(async () => wikiAutosaveFailure("unavailable"))
+    const autosave = controller({ save, time })
+    autosave.noteChange([{ text: "one" }])
+    autosave.noteChange([{ text: "two" }])
+    await time.advance(1600)
+    expect(save).toHaveBeenCalledTimes(1)
+    const first = save.mock.calls[0] as unknown as [{ editSeq: number }] | undefined
+    expect(first?.[0].editSeq).toBe(2)
+    expect(autosave.getSnapshot().phase).toBe("retrying")
+    autosave.adoptBaseline([{ text: "two" }])
+    autosave.noteChange([{ text: "two" }])
+    expect(autosave.getSnapshot().phase).toBe("saved")
+    expect(autosave.getSnapshot().shouldWarn).toBe(false)
+    await time.advance(30_000)
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it("revives after destroy so a strict-mode remount can save", async () => {
+    const time = clock()
+    const save = vi.fn(async () => ({
+      ok: true as const,
+      contentVersion: 1,
+      revisionId: "rev",
+      coalesced: false,
+    }))
+    const autosave = controller({ save, time })
+    autosave.destroy()
+    autosave.revive()
+    autosave.noteChange([{ text: "after" }])
+    await time.advance(1600)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(autosave.getSnapshot().phase).toBe("saved")
   })
 })

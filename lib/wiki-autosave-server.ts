@@ -5,6 +5,7 @@ import {
   WIKI_AUTOSAVE_MAX_BYTES,
   isUuid,
   wikiAutosaveFailure,
+  wikiEditSeq,
   type WikiAutosaveResult,
 } from "@/lib/wiki-autosave"
 
@@ -13,6 +14,7 @@ export type WikiAutosaveInput = {
   expectedVersion: number
   blocks: unknown
   editorSessionId: string
+  editSeq?: number | null
 }
 
 type AutosaveRpc = (args: {
@@ -21,6 +23,7 @@ type AutosaveRpc = (args: {
   p_blocks: unknown
   p_plain_text: string
   p_editor_session_id: string
+  p_edit_seq: number | null
 }) => PromiseLike<{ data: unknown; error: { message: string } | null }>
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -85,6 +88,7 @@ export async function performWikiAutosave({
     p_blocks: input.blocks,
     p_plain_text: plainText,
     p_editor_session_id: input.editorSessionId,
+    p_edit_seq: wikiEditSeq(input.editSeq),
   })
   if (error) {
     const lower = error.message.toLowerCase()
