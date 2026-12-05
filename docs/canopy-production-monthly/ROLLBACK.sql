@@ -10,6 +10,10 @@
 -- owner in one transaction. Reverting the pull request before merge is
 -- enough if this migration has not been applied.
 --
+-- The view had no comment in the earlier migrations. This transaction
+-- clears the snapshot comment so the restored view does not claim it
+-- skips raw.production_data.
+--
 -- vercel rollback does not apply until the commit is deployed. After
 -- deploy, rolling the app back without this SQL leaves the new view in
 -- place, which is still safe. Running this SQL without rolling the app
@@ -48,6 +52,7 @@ order by month_window.month_start asc;
 alter view data.canopy_production_last_12_months set (security_invoker = true);
 revoke all on data.canopy_production_last_12_months from public, anon;
 grant select on data.canopy_production_last_12_months to authenticated, service_role;
+comment on view data.canopy_production_last_12_months is null;
 
 drop function if exists data.refresh_canopy_production_monthly();
 drop function if exists app_private.refresh_canopy_production_monthly();

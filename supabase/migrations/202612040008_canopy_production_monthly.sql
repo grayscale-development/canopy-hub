@@ -63,8 +63,11 @@ begin
   perform pg_catalog.set_config('statement_timeout', '120s', true);
 
   -- One statement. Readers see either the previous rows or the new rows.
-  -- next_rows is computed in the same statement, so a scan error writes
-  -- nothing. The upsert CTE is referenced so it always runs.
+  -- A scan error fails the statement and writes nothing. A data-modifying
+  -- CTE runs to completion whether or not a later clause reads it, so this
+  -- statement has no extra guard. A successful refresh that sees no funded
+  -- rows deletes the stored months. The view then shows 12 zeros, the same
+  -- result as the old live view.
   with next_rows as (
     select
       pg_catalog.date_trunc('month', p.funded_date)::date as month_start,
@@ -100,8 +103,7 @@ begin
     select 1
     from next_rows
     where next_rows.month_start = existing.month_start
-  )
-    and (select count(*) from upserted) >= 0;
+  );
 end;
 $function$;
 

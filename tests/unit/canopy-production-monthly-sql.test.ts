@@ -53,10 +53,9 @@ async function asRole(role: string, user: string | null, sql: string) {
   }
 }
 
-describe("canopy production monthly snapshot", () => {
-  beforeAll(async () => {
-    db = new PGlite()
-    await db.exec(`
+async function openCanopyFixture() {
+  const next = new PGlite()
+  await next.exec(`
       create role anon;
       create role authenticated;
       create role service_role;
@@ -121,16 +120,22 @@ describe("canopy production monthly snapshot", () => {
         ),
         ('null-date', null, 5);
     `)
-    await db.exec(previousViewSql)
-    await db.exec(
-      readRepoFile(
-        "supabase/migrations",
-        "202612040008_canopy_production_monthly.sql"
-      )
+  await next.exec(previousViewSql)
+  await next.exec(
+    readRepoFile(
+      "supabase/migrations",
+      "202612040008_canopy_production_monthly.sql"
     )
-    await db.exec(`
+  )
+  await next.exec(`
       grant usage on schema auth, data, raw, app_private to anon, authenticated, service_role;
     `)
+  return next
+}
+
+describe("canopy production monthly snapshot", () => {
+  beforeAll(async () => {
+    db = await openCanopyFixture()
   })
 
   afterAll(async () => {
@@ -458,5 +463,121 @@ describe("canopy production monthly snapshot", () => {
       invoker: true,
       definer: true,
     })
+  })
+
+  it("sets search_path and refuses authenticated execute on the private refresh", async () => {
+    const row = await db.query<{
+      proconfig: string[] | null
+      authenticated_execute: boolean
+      service_execute: boolean
+    }>(`
+      select
+        p.proconfig,
+        has_function_privilege(
+          'authenticated',
+          'app_private.refresh_canopy_production_monthly()',
+          'execute'
+        ) as authenticated_execute,
+        has_function_privilege(
+          'service_role',
+          'app_private.refresh_canopy_production_monthly()',
+          'execute'
+        ) as service_execute
+      from pg_proc p
+      join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'app_private'
+        and p.proname = 'refresh_canopy_production_monthly'
+    `)
+    expect(row.rows).toHaveLength(1)
+    expect(row.rows[0]?.proconfig ?? []).toEqual(
+      expect.arrayContaining([expect.stringContaining("search_path=")])
+    )
+    expect(row.rows[0]?.authenticated_execute).toBe(false)
+    expect(row.rows[0]?.service_execute).toBe(true)
+  })
+
+  it("leaves twelve zero months when a successful refresh sees no funded rows", async () => {
+    const empty = await openCanopyFixture()
+    try {
+      await empty.exec(`
+        delete from raw.production_data;
+        insert into raw.production_data (external_row_key, funded_date, loan_amount)
+        values ('null-only', null, 5);
+      `)
+      await empty.query(`select app_private.refresh_canopy_production_monthly()`)
+      const rows = await empty.query<{
+        funded_count: number
+        funded_volume: string
+      }>(
+        `select funded_count, funded_volume::text as funded_volume
+         from data.canopy_production_last_12_months
+         order by month_key`
+      )
+      expect(rows.rows).toHaveLength(12)
+      expect(
+        rows.rows.every((row) => row.funded_count === 0 && row.funded_volume === "0")
+      ).toBe(true)
+      const stored = await empty.query<{ n: number }>(
+        `select count(*)::int as n from data.canopy_production_monthly`
+      )
+      expect(stored.rows[0]?.n).toBe(0)
+    } finally {
+      await empty.close()
+    }
+  })
+
+  it("restores the old view when ROLLBACK.sql runs on a copy of the fixture", async () => {
+    const copy = await openCanopyFixture()
+    try {
+      const live = await copy.query<{
+        month_key: string
+        label: string
+        funded_count: number
+        funded_volume: string
+      }>(
+        `select month_key, label, funded_count, funded_volume::text as funded_volume
+         from data.canopy_production_last_12_months_previous
+         order by month_key`
+      )
+      expect(live.rows).toHaveLength(12)
+
+      const commentBefore = await copy.query<{ comment: string | null }>(
+        `select obj_description('data.canopy_production_last_12_months'::regclass) as comment`
+      )
+      expect(commentBefore.rows[0]?.comment ?? "").toContain("raw.production_data")
+
+      await copy.exec(readRepoFile("docs/canopy-production-monthly/ROLLBACK.sql"))
+
+      const restored = await copy.query(
+        `select month_key, label, funded_count, funded_volume::text as funded_volume
+         from data.canopy_production_last_12_months
+         order by month_key`
+      )
+      expect(restored.rows).toEqual(live.rows)
+
+      const gone = await copy.query<{
+        snapshot_table: string | null
+        functions: number
+        comment: string | null
+      }>(`
+        select
+          to_regclass('data.canopy_production_monthly')::text as snapshot_table,
+          (
+            select count(*)::int
+            from pg_proc p
+            join pg_namespace n on n.oid = p.pronamespace
+            where p.proname = 'refresh_canopy_production_monthly'
+              and n.nspname in ('data', 'app_private')
+          ) as functions,
+          obj_description('data.canopy_production_last_12_months'::regclass) as comment
+      `)
+      expect(gone.rows[0]).toEqual({
+        snapshot_table: null,
+        functions: 0,
+        comment: null,
+      })
+    } finally {
+      await copy.close()
+    }
   })
 })
