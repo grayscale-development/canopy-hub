@@ -11,6 +11,7 @@ import {
   type WikiNodeRow,
   type WikiTagRow,
 } from "@/lib/wiki"
+import { requestWikiAutosaveLeave } from "@/lib/wiki-autosave-guard"
 import { cn } from "@/lib/utils"
 
 const WIKI_EDIT_MODE_STORAGE_KEY = "wiki-edit-mode"
@@ -180,7 +181,16 @@ export function WikiEditModeToggle({ className }: { className?: string }) {
         <Switch
           id={switchId}
           checked={isEditorMode}
-          onCheckedChange={setEditorMode}
+          onCheckedChange={(checked) => {
+            if (checked) {
+              setEditorMode(true)
+              return
+            }
+            return requestWikiAutosaveLeave({
+              href: null,
+              proceed: () => setEditorMode(false),
+            })
+          }}
           aria-label="Toggle wiki editor mode"
         />
       ) : (

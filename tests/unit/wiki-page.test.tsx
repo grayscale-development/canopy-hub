@@ -309,7 +309,7 @@ describe("Wiki landing page", () => {
     expect(screen.getByText("Another Author")).toBeVisible()
     expect(screen.getByText("More versions")).toBeVisible()
     expect(state.select).toHaveBeenCalledWith(
-      "id,created_at,change_note,created_by",
+      "id,created_at,updated_at,change_note,created_by",
       { count: "exact" }
     )
     expect(state.limit).toHaveBeenCalledWith(30)
