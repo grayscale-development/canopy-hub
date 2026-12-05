@@ -1,6 +1,6 @@
 # Second review result
 
-Status: fixed locally; no commit. Base `7660398`, reviewed commit `5e39a63`.
+Status: fixed in this branch. Base `7660398`; reviewed the first commit (build run) in a separate session.
 
 ## Findings
 
