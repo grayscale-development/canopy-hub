@@ -187,4 +187,39 @@ describe("Supabase Auth security deployment", () => {
       enforceSecurity({ projectRef, token: "test", request })
     ).resolves.toMatchObject({ acceptedProviderWarnings: 3 })
   })
+  it("permits only the COMMIT-capable raw prune procedures without a pinned search path", async () => {
+    const lint = (schema: string, name: string) => ({
+      name: "function_search_path_mutable",
+      level: "WARN",
+      metadata: { schema, name, type: "function" },
+    })
+    const accepted = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ password_hibp_enabled: true }))
+      .mockResolvedValueOnce(
+        ok({
+          lints: [
+            lint("raw", "prune_row_ingest_log"),
+            lint("raw", "prune_row_ingest_log_batches"),
+          ],
+        })
+      )
+    await expect(
+      enforceSecurity({ projectRef, token: "test", request: accepted })
+    ).resolves.toMatchObject({ acceptedProviderWarnings: 2 })
+
+    const otherRawFunction = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ password_hibp_enabled: true }))
+      .mockResolvedValueOnce(
+        ok({ lints: [lint("raw", "prune_row_ingest_log_batch")] })
+      )
+    await expect(
+      enforceSecurity({
+        projectRef,
+        token: "test",
+        request: otherRawFunction,
+      })
+    ).rejects.toThrow(/acceptance is incomplete/)
+  })
 })
