@@ -20,6 +20,10 @@ import type {
 } from "../_shared/types.ts";
 import { isRefreshSlow } from "../_shared/dashboard-alerts.ts";
 import {
+  refreshCanopyProductionMonthly,
+  shouldRefreshCanopyProduction,
+} from "../_shared/canopy-production-refresh.ts";
+import {
   clipErrorMessage,
   errorFromSyncResponse,
   ingestLogRecords,
@@ -964,10 +968,35 @@ Deno.serve(async (req) => {
         });
       } else if (status === "success") {
         const refresh = refreshDepartmentSnapshots(source.source_key, runId);
+        // Canopy totals are production_data only. A refresh error is logged
+        // and must not fail this sync or the department snapshot refresh.
+        const pending = shouldRefreshCanopyProduction(source.source_key, status)
+          ? Promise.all([
+            refresh,
+            refreshCanopyProductionMonthly({
+              runId,
+              rpc: async () => {
+                const { error } = await getServiceClient()
+                  .schema("data")
+                  .rpc("refresh_canopy_production_monthly");
+                return { error: error ? { message: error.message } : null };
+              },
+              recordAlert: async (message) => {
+                await recordSyncAlert({
+                  kind: "refresh_failed",
+                  sourceKey: source.source_key,
+                  runId,
+                  message,
+                });
+              },
+              log,
+            }),
+          ])
+          : refresh;
         if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
-          EdgeRuntime.waitUntil(refresh);
+          EdgeRuntime.waitUntil(pending);
         } else {
-          await refresh;
+          await pending;
         }
       }
     }
