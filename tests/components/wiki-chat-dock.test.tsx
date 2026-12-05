@@ -302,6 +302,11 @@ describe("floating Milo", () => {
     })
     await user.type(composer, "Keep this draft")
     await user.click(screen.getByRole("button", { name: "Minimize Milo" }))
+    // Minimize returns focus on the next frame. Typing before that lands
+    // keystrokes on the launcher instead of the header field.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Ask Milo" })).toHaveFocus()
+    )
     await user.type(
       screen.getByRole("textbox", { name: "Ask Milo" }),
       "Another question{Enter}"
@@ -324,6 +329,9 @@ describe("floating Milo", () => {
     await user.click(screen.getByRole("button", { name: "Open Milo chat" }))
     expect(composer).toHaveValue("Original draft")
     await user.click(screen.getByRole("button", { name: "Minimize Milo" }))
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Ask Milo" })).toHaveFocus()
+    )
     await user.type(
       screen.getByRole("textbox", { name: "Ask Milo" }),
       "Added text"
