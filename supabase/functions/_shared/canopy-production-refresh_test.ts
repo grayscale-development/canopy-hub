@@ -1,6 +1,7 @@
 import {
   refreshCanopyProductionMonthly,
   shouldRefreshCanopyProduction,
+  syncRefreshTasks,
 } from "./canopy-production-refresh.ts";
 
 function assertEquals(actual: unknown, expected: unknown) {
@@ -49,15 +50,18 @@ Deno.test("canopy refresh logs and alerts when the rpc returns an error", async 
   const logs: string[] = [];
   await refreshCanopyProductionMonthly({
     runId: "run-2",
-    rpc: async () => ({ error: { message: "statement timeout" } }),
+    rpc: async () => ({ error: { message: "duplicate key", code: "23505" } }),
     recordAlert: async (message) => {
       alerts.push(message);
     },
     log: (_level, message) => {
       logs.push(message);
     },
+    sleep: async () => {
+      throw new Error("should not sleep");
+    },
   });
-  assertEquals(alerts, ["statement timeout"]);
+  assertEquals(alerts, ["duplicate key"]);
   assertEquals(logs, ["canopy production monthly refresh failed"]);
 });
 
@@ -95,4 +99,154 @@ Deno.test("canopy refresh is non-fatal when the alert insert throws", async () =
   if (!loggedAlertFailure) {
     throw new Error("expected the alert failure to be logged");
   }
+});
+
+const dashboardSources = new Set([
+  "production_data",
+  "processing_events",
+  "underwriting_events",
+]);
+
+Deno.test("canopy refresh is gated on its own, not on the dashboard snapshot set", () => {
+  assertEquals(
+    syncRefreshTasks({
+      sourceKey: "production_data",
+      status: "success",
+      shouldContinue: false,
+      dashboardSnapshotSources: new Set([
+        "processing_events",
+        "underwriting_events",
+      ]),
+    }),
+    ["canopy_production"],
+  );
+  assertEquals(
+    syncRefreshTasks({
+      sourceKey: "production_data",
+      status: "success",
+      shouldContinue: false,
+      dashboardSnapshotSources: dashboardSources,
+    }),
+    ["department_snapshots", "canopy_production"],
+  );
+  assertEquals(
+    syncRefreshTasks({
+      sourceKey: "processing_events",
+      status: "success",
+      shouldContinue: false,
+      dashboardSnapshotSources: dashboardSources,
+    }),
+    ["department_snapshots"],
+  );
+  assertEquals(
+    syncRefreshTasks({
+      sourceKey: "underwriting_events",
+      status: "success",
+      shouldContinue: false,
+      dashboardSnapshotSources: dashboardSources,
+    }),
+    ["department_snapshots"],
+  );
+  for (const status of ["failed", "partial", "running"]) {
+    assertEquals(
+      syncRefreshTasks({
+        sourceKey: "production_data",
+        status,
+        shouldContinue: false,
+        dashboardSnapshotSources: dashboardSources,
+      }),
+      [],
+    );
+  }
+  assertEquals(
+    syncRefreshTasks({
+      sourceKey: "production_data",
+      status: "success",
+      shouldContinue: true,
+      dashboardSnapshotSources: dashboardSources,
+    }),
+    [],
+  );
+});
+
+Deno.test("canopy refresh retries a statement timeout once and skips the alert when the retry works", async () => {
+  const calls: string[] = [];
+  const alerts: string[] = [];
+  const sleeps: number[] = [];
+  await refreshCanopyProductionMonthly({
+    runId: "run-timeout-ok",
+    rpc: async () => {
+      calls.push("rpc");
+      if (calls.length === 1) {
+        return {
+          error: {
+            message: "canceling statement due to statement timeout",
+            code: "57014",
+          },
+        };
+      }
+      return { error: null };
+    },
+    recordAlert: async (message) => {
+      alerts.push(message);
+    },
+    log: () => {
+      calls.push("log");
+    },
+    sleep: async (ms) => {
+      sleeps.push(ms);
+    },
+  });
+  assertEquals(calls, ["rpc", "rpc"]);
+  assertEquals(alerts, []);
+  assertEquals(sleeps, [2000]);
+});
+
+Deno.test("canopy refresh logs and alerts when the timeout retry also fails", async () => {
+  let rpcCalls = 0;
+  const alerts: string[] = [];
+  const logs: string[] = [];
+  await refreshCanopyProductionMonthly({
+    runId: "run-timeout-fail",
+    rpc: async () => {
+      rpcCalls += 1;
+      return {
+        error: {
+          message: "canceling statement due to statement timeout",
+          code: "57014",
+        },
+      };
+    },
+    recordAlert: async (message) => {
+      alerts.push(message);
+    },
+    log: (_level, message) => {
+      logs.push(message);
+    },
+    sleep: async () => {},
+  });
+  assertEquals(rpcCalls, 2);
+  assertEquals(alerts, ["canceling statement due to statement timeout"]);
+  assertEquals(logs, ["canopy production monthly refresh failed"]);
+});
+
+Deno.test("canopy refresh does not retry a non-timeout rpc error", async () => {
+  let rpcCalls = 0;
+  const alerts: string[] = [];
+  await refreshCanopyProductionMonthly({
+    runId: "run-nontimeout",
+    rpc: async () => {
+      rpcCalls += 1;
+      return { error: { message: "refresh failed", code: "P0001" } };
+    },
+    recordAlert: async (message) => {
+      alerts.push(message);
+    },
+    log: () => {},
+    sleep: async () => {
+      throw new Error("should not sleep");
+    },
+  });
+  assertEquals(rpcCalls, 1);
+  assertEquals(alerts, ["refresh failed"]);
 });

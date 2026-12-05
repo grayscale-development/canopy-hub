@@ -21,7 +21,7 @@ import type {
 import { isRefreshSlow } from "../_shared/dashboard-alerts.ts";
 import {
   refreshCanopyProductionMonthly,
-  shouldRefreshCanopyProduction,
+  syncRefreshTasks,
 } from "../_shared/canopy-production-refresh.ts";
 import {
   clipErrorMessage,
@@ -959,46 +959,56 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (!shouldContinue && DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
-      if (status === "failed" || status === "partial") {
-        await recordSyncAlert({
-          kind: "sync_failed",
-          sourceKey: source.source_key,
-          runId,
-          message: errorMessage ?? `Data sync ${status}.`,
-        });
-      } else if (status === "success") {
-        const refresh = refreshDepartmentSnapshots(source.source_key, runId);
-        // Canopy totals are production_data only. A refresh error is logged
-        // and must not fail this sync or the department snapshot refresh.
-        const pending = shouldRefreshCanopyProduction(source.source_key, status)
-          ? Promise.all([
-            refresh,
-            refreshCanopyProductionMonthly({
-              runId,
-              rpc: async () => {
-                const { error } = await getServiceClient()
-                  .schema("data")
-                  .rpc("refresh_canopy_production_monthly");
-                return { error: error ? { message: error.message } : null };
-              },
-              recordAlert: async (message) => {
-                await recordSyncAlert({
-                  kind: "refresh_failed",
-                  sourceKey: source.source_key,
-                  runId,
-                  message,
-                });
-              },
-              log,
-            }),
-          ])
-          : refresh;
-        if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
-          EdgeRuntime.waitUntil(pending);
-        } else {
-          await pending;
+    if (
+      !shouldContinue &&
+      (status === "failed" || status === "partial") &&
+      DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)
+    ) {
+      await recordSyncAlert({
+        kind: "sync_failed",
+        sourceKey: source.source_key,
+        runId,
+        message: errorMessage ?? `Data sync ${status}.`,
+      });
+    }
+
+    // Two gates, started together, both before the queue handoff. A canopy
+    // failure must not skip department snapshots, and the reverse. The
+    // employee-context refresh stays after the handoff.
+    const refreshTasks = syncRefreshTasks({
+      sourceKey: source.source_key,
+      status,
+      shouldContinue,
+      dashboardSnapshotSources: DASHBOARD_SNAPSHOT_SOURCES,
+    });
+    if (refreshTasks.length > 0) {
+      const pending = Promise.all(refreshTasks.map((task) => {
+        if (task === "department_snapshots") {
+          return refreshDepartmentSnapshots(source.source_key, runId);
         }
+        return refreshCanopyProductionMonthly({
+          runId,
+          rpc: async () => {
+            const { error } = await getServiceClient()
+              .schema("data")
+              .rpc("refresh_canopy_production_monthly");
+            return { error };
+          },
+          recordAlert: async (message) => {
+            await recordSyncAlert({
+              kind: "refresh_failed",
+              sourceKey: source.source_key,
+              runId,
+              message,
+            });
+          },
+          log,
+        });
+      }));
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
+        EdgeRuntime.waitUntil(pending);
+      } else {
+        await pending;
       }
     }
 
