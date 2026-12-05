@@ -20,6 +20,14 @@ const serviceOnlyRlsTables = new Set([
 // checks auth.uid() and permissions itself and writes only an audit row.
 const userCallableDefinerFunctions = new Set(["public.log_user_ai_action"])
 
+// Procedures that COMMIT cannot carry a SET clause; both are SECURITY
+// INVOKER, service_role-only EXECUTE, and every object reference is
+// schema-qualified.
+const commitCapablePruneProcedures = new Set([
+  "prune_row_ingest_log",
+  "prune_row_ingest_log_batches",
+])
+
 function isAcceptedFinding(finding) {
   if (
     finding.name === "authenticated_security_definer_function_executable" &&
@@ -35,6 +43,14 @@ function isAcceptedFinding(finding) {
     finding.metadata?.schema === "public" &&
     finding.metadata?.type === "extension" &&
     finding.metadata?.name === "pg_net"
+  )
+    return true
+  if (
+    finding.name === "function_search_path_mutable" &&
+    finding.level === "WARN" &&
+    finding.metadata?.schema === "raw" &&
+    finding.metadata?.type === "function" &&
+    commitCapablePruneProcedures.has(finding.metadata?.name)
   )
     return true
 
