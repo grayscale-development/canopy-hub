@@ -1166,6 +1166,73 @@ describe("wiki AI orchestration", () => {
     )
   })
 
+  it("keeps a failed PDF searchable and clears the error after text arrives", async () => {
+    const { indexWikiAsset } = await import("@/lib/wiki-ai")
+    const sources: Array<Record<string, unknown>> = []
+    const chain = {
+      select: vi.fn(() => chain),
+      eq: vi.fn(() => chain),
+      maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+      upsert: vi.fn((row) => {
+        sources.push(row)
+        return chain
+      }),
+      single: vi.fn(async () => ({
+        data: { id: "indexed-source" },
+        error: null,
+      })),
+      delete: vi.fn(() => chain),
+      update: vi.fn(() => chain),
+      insert: vi.fn(async () => ({ error: null })),
+      then: (resolve: (value: unknown) => void) => resolve({ error: null }),
+    }
+    const supabase = { from: vi.fn(() => chain) }
+    const asset = {
+      id: "pdf",
+      node_id: "page",
+      status: "active",
+      kind: "document",
+      file_name: "reset.pdf",
+      mime_type: "application/pdf",
+      title: null,
+      description: null,
+      alt_text: null,
+      extracted_text: null,
+    }
+    await indexWikiAsset({
+      supabase: supabase as never,
+      asset: asset as never,
+      pageTitle: "IT",
+      pagePath: "1/2",
+      extractError: "DOMMatrix is not defined",
+    })
+    expect(sources[0]).toMatchObject({
+      status: "active",
+      error_message: "DOMMatrix is not defined",
+    })
+    expect(String(sources[0].content_hash)).toBeTruthy()
+
+    await indexWikiAsset({
+      supabase: supabase as never,
+      asset: {
+        ...asset,
+        extracted_text: "When to use this guide",
+      } as never,
+      pageTitle: "IT",
+      pagePath: "1/2",
+      extractError: null,
+    })
+    expect(sources[1]).toMatchObject({ error_message: null })
+
+    await indexWikiAsset({
+      supabase: supabase as never,
+      asset: asset as never,
+      pageTitle: "IT",
+      pagePath: "1/2",
+    })
+    expect(sources[2]).not.toHaveProperty("error_message")
+  })
+
   it("retries an interrupted reindex and embeds heading chunks on save", async () => {
     const { indexWikiPage } = await import("@/lib/wiki-ai")
     vi.stubEnv("OPENAI_EMBEDDING_MODEL", "fake-embedding")

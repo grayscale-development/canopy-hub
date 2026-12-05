@@ -178,23 +178,35 @@ export async function indexKnowledgeSource(
     existingSource?.content_hash === contentHash &&
     (input.status ?? "active") === "active"
 
+  const sourceRow: {
+    source_type: KnowledgeSourceType
+    source_id: string
+    title: string
+    url: string | null
+    metadata: Record<string, unknown>
+    content_hash: string
+    status: "active" | "archived" | "error"
+    last_indexed_at: string
+    error_message?: string | null
+  } = {
+    source_type: input.sourceType,
+    source_id: input.sourceId,
+    title: input.title,
+    url: input.url,
+    metadata: input.metadata ?? {},
+    // A failed chunk write must be retried by the next reindex.
+    content_hash: unchanged ? contentHash : `pending:${contentHash}`,
+    status: input.status ?? "active",
+    last_indexed_at: new Date().toISOString(),
+  }
+  // Undefined leaves a previous extraction error in place. Null clears it.
+  if (input.errorMessage !== undefined) {
+    sourceRow.error_message = input.errorMessage
+  }
+
   const { data: source, error: sourceError } = await supabase
     .from("knowledge_sources")
-    .upsert(
-      {
-        source_type: input.sourceType,
-        source_id: input.sourceId,
-        title: input.title,
-        url: input.url,
-        metadata: input.metadata ?? {},
-        // A failed chunk write must be retried by the next reindex.
-        content_hash: unchanged ? contentHash : `pending:${contentHash}`,
-        status: input.status ?? "active",
-        last_indexed_at: new Date().toISOString(),
-        error_message: input.errorMessage ?? null,
-      },
-      { onConflict: "source_type,source_id" }
-    )
+    .upsert(sourceRow, { onConflict: "source_type,source_id" })
     .select("id")
     .single()
 
@@ -326,12 +338,15 @@ export async function indexWikiAsset({
   pageTitle,
   pagePath,
   isPagePublished = true,
+  extractError,
 }: {
   supabase: SupabaseWikiClient
   asset: WikiAssetRow
   pageTitle: string
   pagePath: string
   isPagePublished?: boolean
+  // Null clears a stored extraction error. Omit it to leave that column alone.
+  extractError?: string | null
 }) {
   const metadataText = [
     asset.title,
@@ -342,6 +357,8 @@ export async function indexWikiAsset({
   ]
     .filter(Boolean)
     .join("\n")
+
+  const errorMessage = asset.extracted_text?.trim() ? null : extractError
 
   return indexKnowledgeSource(supabase, {
     sourceType: "wiki_asset",
@@ -360,6 +377,7 @@ export async function indexWikiAsset({
       isPagePublished,
     },
     status: asset.status === "active" ? "active" : "archived",
+    ...(errorMessage !== undefined ? { errorMessage } : {}),
   })
 }
 
