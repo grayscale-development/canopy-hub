@@ -61,3 +61,5 @@ drop procedure if exists raw.prune_row_ingest_log_batches(integer, integer);
 
 If rolling back with `alter procedure ... set search_path = ''`, the security
 advisor allowlist entry is harmless.
+
+No app code changes. If a Vercel rollback is ever needed, the production deploy from just before this merge is `dpl_wMfW1nv4jB8ZPou7eQcyPUXDuyDz` (main f377520).
