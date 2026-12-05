@@ -1,11 +1,13 @@
 import { retryInternalCall, type RetryClock } from "./sync-retry.ts";
-import { delayBeforeNextHop, sanitizeTraceHops, TRACE_WINDOW_MS } from "./trace-budget.ts";
+import { delayBeforeNextHop, MAX_TRACE_HOPS, sanitizeTraceHops, TRACE_WINDOW_MS } from "./trace-budget.ts";
 import type { LogFn } from "./sync-handoff.ts";
 import { errorFromSyncResponse } from "./ingest-log.ts";
 
 export interface InternalCallClock extends RetryClock {
   now: () => number;
 }
+
+const MAX_PACING_SLEEP_MS = TRACE_WINDOW_MS + 2_000;
 
 export async function ensureInternalResponseOk(res: Response, errorPrefix: string): Promise<void> {
   if (res.ok) return;
@@ -25,16 +27,21 @@ export async function postInternalCall(
 ): Promise<void> {
   const now = clock.now ?? Date.now;
   const sleep = clock.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let pacingSleepMs = 0;
   await retryInternalCall(async () => {
     const current = now();
     const recent = sanitizeTraceHops(traceHops, current);
-    const delayMs = Math.min(delayBeforeNextHop(recent, current), TRACE_WINDOW_MS + 2_000);
+    const delayMs = delayBeforeNextHop(recent, current);
+    if (pacingSleepMs + delayMs > MAX_PACING_SLEEP_MS) {
+      throw new Error("Trace pacing sleep budget exceeded");
+    }
     if (delayMs > 0) {
       log("info", "data-sync pacing internal call", { delayMs });
       await sleep(delayMs);
+      pacingSleepMs += delayMs;
     }
     const callTime = now();
-    const updated = sanitizeTraceHops([...recent, callTime], callTime);
+    const updated = sanitizeTraceHops([...recent, callTime].slice(-MAX_TRACE_HOPS), callTime);
     traceHops.splice(0, traceHops.length, ...updated);
     await send({ ...body, traceHops: [...traceHops] });
   }, { sleep, random: clock.random }, (details) => {

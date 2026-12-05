@@ -26,7 +26,7 @@ import {
 import { jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
 import { refreshEmployeeLatestContextAfterSync } from "../_shared/employee-context-refresh.ts";
-import { createQueueHandoff } from "../_shared/sync-handoff.ts";
+import { createQueueHandoff, finishFailedContinuation } from "../_shared/sync-handoff.ts";
 import { SYNC_RUN_LOOKBACK_MS, type SyncRunToday } from "../_shared/sync-dispatch.ts";
 import { parseQueue } from "../_shared/sync-queue.ts";
 import { ensureInternalResponseOk, postInternalCall } from "../_shared/sync-internal-call.ts";
@@ -45,7 +45,7 @@ interface SyncRequestBody {
   startAt?: number;
   maxRowsPerRun?: number;
   queue?: string[];
-  traceHops?: number[];
+  traceHops?: unknown;
 }
 
 interface RawPayloadInput {
@@ -717,7 +717,7 @@ Deno.serve(async (req) => {
   try {
     if (!runId) {
       runId = await createRun(source, {
-        requestBody: body,
+        requestBody: { ...body, ...(body.traceHops === undefined ? {} : { traceHops }) },
         invokedAt: new Date().toISOString(),
         startAt: chunkStartAt,
         maxRowsPerRun: chunkMaxRowsPerRun,
@@ -923,33 +923,34 @@ Deno.serve(async (req) => {
       }).catch(async (err) => {
         errorMessage = clipErrorMessage(getErrorMessage(err));
         status = "failed";
-        try {
-          await updateRun(runId, {
+        await finishFailedContinuation({
+          persist: () => updateRun(runId, {
             completed_at: new Date().toISOString(),
             status,
             error_message: errorMessage,
-          });
-          if (DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
-            await recordSyncAlert({
-              kind: "sync_failed",
-              sourceKey: source.source_key,
-              runId,
-              message: errorMessage ?? "Data sync failed.",
-            });
-          }
-        } catch (updateErr) {
-          log("error", "failed to persist continue-run failure", {
+          }),
+          alert: async () => {
+            if (DASHBOARD_SNAPSHOT_SOURCES.has(source.source_key)) {
+              await recordSyncAlert({
+                kind: "sync_failed",
+                sourceKey: source.source_key,
+                runId,
+                message: errorMessage ?? "Data sync failed.",
+              });
+            }
+          },
+          onError: (step, failure) => log("error", `failed to ${step} continue-run failure`, {
             runId,
             sourceKey: source.source_key,
-            error: getErrorMessage(updateErr),
-          });
-        }
-        await queueHandoff.handoffIfTerminal({
-          status: "failed",
-          queue,
-          runId,
-          fromSourceKey: source.source_key,
-          reason: "continue_run_failed",
+            error: getErrorMessage(failure),
+          }),
+          handoff: () => queueHandoff.handoffIfTerminal({
+            status: "failed",
+            queue,
+            runId,
+            fromSourceKey: source.source_key,
+            reason: "continue_run_failed",
+          }),
         });
       });
 

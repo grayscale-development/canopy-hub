@@ -28,6 +28,8 @@ const NETWORK_MESSAGE_RE =
   /fetch failed|failed to fetch|network|econnreset|econnrefused|enotfound|etimedout|und_err|connection reset|socket hang up/i;
 const CONSTRAINT_CODE_RE = /^23\d{3}$/;
 
+const NON_RETRYABLE_STATUSES = new Set([400, 401, 403, 404, 409, 422]);
+
 function asRecord(err: unknown): Record<string, unknown> | null {
   if (!err || typeof err !== "object") return null;
   return err as Record<string, unknown>;
@@ -102,7 +104,7 @@ export function classifyError(err: unknown): ClassifiedError {
     (code != null && /^5\d\d$/.test(code));
   const network = name === "TypeError" || NETWORK_MESSAGE_RE.test(message);
 
-  if (status != null && status >= 400 && status < 500 && status !== 429) {
+  if (status != null && NON_RETRYABLE_STATUSES.has(status)) {
     return { transient: false, timeout: false, rateLimited: false, retryAfterMs, status, code, message };
   }
   if (code && CONSTRAINT_CODE_RE.test(code)) {
@@ -128,6 +130,21 @@ const defaultClock: RetryClock = {
   random: () => Math.random(),
 };
 
+function isInternalRateLimit(err: unknown, classified: ClassifiedError): boolean {
+  // An HTTP response has already reached the callee or a gateway. Only a 429
+  // is safe to retry; an error body must not turn a 5xx into a rate limit.
+  if (classified.status !== null) return classified.status === 429;
+  if (classified.code && /^[45]\d\d$/.test(classified.code)) {
+    return classified.code === "429";
+  }
+  const rec = asRecord(err);
+  const name = typeof rec?.name === "string" ? rec.name : "";
+  const rateLimitError = (Deno.errors as unknown as { RateLimitError?: typeof Error }).RateLimitError;
+  if (name === "RateLimitError" || (typeof rateLimitError === "function" && err instanceof rateLimitError)) return true;
+  if (name === "TypeError" || name === "TimeoutError" || NETWORK_MESSAGE_RE.test(classified.message) || TIMEOUT_MESSAGE_RE.test(classified.message)) return false;
+  return /rate limit exceeded for trace/i.test(classified.message) || /retry after (\d+)\s*ms/i.test(classified.message);
+}
+
 export async function retryInternalCall<T>(
   op: () => Promise<T>,
   clock: Partial<RetryClock> = {},
@@ -141,8 +158,8 @@ export async function retryInternalCall<T>(
       return await op();
     } catch (err) {
       const classified = classifyError(err);
-      if (!classified.transient || attempt >= RETRY_BACKOFF_MS.length) throw err;
-      const delayMs = classified.rateLimited && classified.retryAfterMs !== null
+      if (!isInternalRateLimit(err, classified) || attempt >= RETRY_BACKOFF_MS.length) throw err;
+      const delayMs = classified.retryAfterMs !== null
         ? Math.max(0, classified.retryAfterMs) + 250 + Math.floor(random() * 100)
         : backoffDelayMs(attempt, random);
       if (sleptMs + delayMs > MAX_EXTRA_SLEEP_MS) throw err;

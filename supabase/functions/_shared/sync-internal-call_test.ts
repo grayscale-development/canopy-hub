@@ -18,10 +18,30 @@ Deno.test("internal HTTP responses preserve status for retry decisions", async (
         await ensureInternalResponseOk(new Response('{"error":"fetch failed, 429"}', { status }), "sync");
       }, () => {}, { now: () => 100_000, sleep: async (ms) => { sleeps.push(ms); }, random: () => 0.5 });
     } catch { /* expected */ }
-    const retryable = status === 429 || status >= 500;
+    const retryable = status === 429;
     assertEquals(calls, retryable ? 4 : 1);
     assertEquals(sleeps, retryable ? [1000, 3000, 7000] : []);
     assertEquals(hops.length, calls);
+  }
+});
+
+Deno.test("ambiguous 5xx and network errors do not retry even with rate-like text", async () => {
+  for (const error of [
+    { status: 504, message: "Retry after 500ms" },
+    { status: 546, message: "429" },
+    new TypeError("fetch failed: Retry after 500ms"),
+    new Error("connection reset"),
+    { status: 418, message: "Retry after 500ms" },
+  ]) {
+    let calls = 0;
+    let thrown: unknown;
+    try {
+      await postInternalCall({}, [], async () => { calls++; throw error; }, () => {}, {
+        sleep: async () => { throw new Error("unexpected retry sleep"); },
+      });
+    } catch (err) { thrown = err; }
+    assertEquals(calls, 1);
+    if (thrown !== error) throw new Error("Expected the original failure");
   }
 });
 
@@ -72,4 +92,27 @@ Deno.test("internal call paces and prunes the outgoing trace history", async () 
   assertEquals(infos, [{ delayMs: 59_250 }]);
   assertEquals(body, { traceHops: [159_250] });
   assertEquals(hops, [159_250]);
+});
+
+Deno.test("pacing sleep is bounded across retries", async () => {
+  let time = 100_000;
+  const hops = Array(20).fill(time);
+  const sleeps: number[] = [];
+  let calls = 0;
+  let thrown: unknown;
+  try {
+    await postInternalCall({}, hops, async () => {
+      calls++;
+      // Simulate concurrent mutation: a second long pause must stop, not
+      // silently send early or exceed this invocation's pacing budget.
+      hops.splice(0, hops.length, ...Array(20).fill(time));
+      throw { name: "RateLimitError" };
+    }, () => {}, {
+      now: () => time, random: () => 0.5,
+      sleep: async (ms) => { sleeps.push(ms); time += ms; },
+    });
+  } catch (err) { thrown = err; }
+  assertEquals(calls, 1);
+  assertEquals(sleeps, [60_250, 1_000]);
+  assertEquals((thrown as Error).message, "Trace pacing sleep budget exceeded");
 });

@@ -74,7 +74,7 @@ Deno.test("classifyError recognizes a runtime RateLimitError instance", () => {
   }
 });
 
-Deno.test("retryInternalCall waits for trace hints and retries transient responses", async () => {
+Deno.test("retryInternalCall waits for trace rate-limit hints", async () => {
   const sleeps: number[] = [];
   const retries: unknown[] = [];
   const clock = { sleep: async (ms: number) => { sleeps.push(ms); }, random: () => 0.5 };
@@ -87,12 +87,31 @@ Deno.test("retryInternalCall waits for trace hints and retries transient respons
   assertEquals(result, "ok");
   assertEquals(sleeps, [2201]);
   assertEquals(retries, [{ attempt: 1, delayMs: 2201, retryAfterMs: 1901 }]);
-  sleeps.length = 0;
-  calls = 0;
-  await retryInternalCall(async () => {
-    if (++calls === 1) throw { status: 503, message: "unavailable" };
-  }, clock);
-  assertEquals(sleeps, [1000]);
+});
+
+Deno.test("retryInternalCall accepts trace limit names, instances and messages", async () => {
+  class RuntimeRateLimitError extends Error {}
+  const errors = Deno.errors as unknown as Record<string, unknown>;
+  const original = Object.getOwnPropertyDescriptor(errors, "RateLimitError");
+  try {
+    Object.defineProperty(errors, "RateLimitError", { value: RuntimeRateLimitError, configurable: true });
+    for (const error of [
+      { name: "RateLimitError" },
+      new RuntimeRateLimitError("limited"),
+      new Error("Rate limit exceeded for trace abc"),
+      new Error("Retry after 42ms"),
+      { status: 429 },
+    ]) {
+      let calls = 0;
+      await retryInternalCall(async () => { if (++calls === 1) throw error; }, {
+        sleep: async () => {}, random: () => 0.5,
+      });
+      assertEquals(calls, 2);
+    }
+  } finally {
+    if (original) Object.defineProperty(errors, "RateLimitError", original);
+    else delete errors.RateLimitError;
+  }
 });
 
 Deno.test("retryInternalCall stops on non-transient errors, sleep cap and exhaustion", async () => {
@@ -107,13 +126,26 @@ Deno.test("retryInternalCall stops on non-transient errors, sleep cap and exhaus
     assert(thrown === error, "must throw the original error");
     assertEquals(sleeps, []);
   }
-  const error = { status: 503, message: "unavailable" };
+  const error = { status: 429, message: "limited" };
   let calls = 0;
   let thrown: unknown;
   try { await retryInternalCall(async () => { calls += 1; throw error; }, clock); } catch (err) { thrown = err; }
   assert(thrown === error, "must throw the final error on exhaustion");
   assertEquals(calls, 4);
   assertEquals(sleeps, [1000, 3000, 7000]);
+});
+
+Deno.test("the original 4xx status set still governs chunk retries", async () => {
+  for (const status of [400, 401, 403, 404, 409, 422]) {
+    assertEquals(classifyError({ status, message: "fetch failed" }).transient, false);
+  }
+  assertEquals(classifyError({ status: 408, message: "fetch failed" }).transient, true);
+  assertEquals(classifyError({ status: 418, code: "57014", message: "statement timeout" }).transient, true);
+  let calls = 0;
+  await processChunksWithRetry([1], 1, async () => {
+    if (++calls === 1) throw { status: 408, message: "fetch failed" };
+  }, { sleep: async () => {}, random: () => 0.5 });
+  assertEquals(calls, 2);
 });
 
 Deno.test("retryInternalCall applies the sleep cap across retries", async () => {

@@ -4,8 +4,10 @@ import { log } from "../_shared/logger.ts";
 import type { DispatchFailure } from "../_shared/types.ts";
 import { errorFromSyncResponse } from "../_shared/ingest-log.ts";
 import { jsonResponse } from "../_shared/utils.ts";
+import { dispatchBodyWithTrace } from "../_shared/trace-budget.ts";
 import type { Env } from "../_shared/env.ts";
 import {
+  canAdvanceAfterFailedStart,
   nextAfterFailedStart,
   parseDispatchMode,
   planMorningDispatch,
@@ -160,11 +162,12 @@ Deno.serve(async (req) => {
   }
 
   const endpoint = `${env.SUPABASE_URL}/functions/v1/data-sync`;
+  const traceHops: number[] = [];
 
   const postDataSync = async (
     source: DispatchSourceConfig,
     queue: string[],
-  ): Promise<boolean> => {
+  ): Promise<"started" | "rejected" | "unknown"> => {
     try {
       const res = await fetch(endpoint, {
         method: "POST",
@@ -173,11 +176,13 @@ Deno.serve(async (req) => {
           apikey: env.SUPABASE_ANON_KEY,
           authorization: `Bearer ${env.INTERNAL_FUNCTION_BEARER_TOKEN}`,
         },
-        body: JSON.stringify(
+        body: JSON.stringify(dispatchBodyWithTrace(
           queue.length > 0
             ? { sourceConfigId: source.id, startAt: 0, queue }
             : { sourceConfigId: source.id, startAt: 0 },
-        ),
+          traceHops,
+          Date.now(),
+        )),
       });
 
       if (!res.ok) {
@@ -188,18 +193,18 @@ Deno.serve(async (req) => {
           status: res.status,
           error: errorFromSyncResponse(text, res.status),
         });
-        return false;
+        return canAdvanceAfterFailedStart(res.status) ? "rejected" : "unknown";
       }
 
       dispatched += 1;
-      return true;
+      return "started";
     } catch (err) {
       failures.push({
         sourceConfigId: source.id,
         sourceKey: source.source_key,
         error: getErrorMessage(err),
       });
-      return false;
+      return "unknown";
     }
   };
 
@@ -213,8 +218,8 @@ Deno.serve(async (req) => {
 
   let chained: PlannedStart<DispatchSourceConfig> | null = plan.chained;
   while (chained) {
-    const started = await postDataSync(chained.source, chained.queue);
-    if (started) break;
+    const result = await postDataSync(chained.source, chained.queue);
+    if (result !== "rejected") break;
     chained = nextAfterFailedStart(chained, byId);
   }
 

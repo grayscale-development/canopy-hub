@@ -1,4 +1,5 @@
 import {
+  canAdvanceAfterFailedStart,
   nextAfterFailedStart,
   parseDispatchMode,
   planMorningDispatch,
@@ -8,6 +9,15 @@ import {
   sourcesNeedingWatchdog,
   watchdogChainIsAlive,
 } from "./sync-dispatch.ts";
+
+Deno.test("dispatch only advances when the start was explicitly rejected", () => {
+  for (const status of [400, 401, 403, 404, 409, 422, 429]) {
+    assertEquals(canAdvanceAfterFailedStart(status), true);
+  }
+  for (const status of [null, 302, 408, 418, 499, 500, 503, 504, 546]) {
+    assertEquals(canAdvanceAfterFailedStart(status), false);
+  }
+});
 
 function assertEquals(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
