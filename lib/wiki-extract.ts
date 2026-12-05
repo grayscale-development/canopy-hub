@@ -136,6 +136,8 @@ function pdfLineText(parts: WikiPdfLinePart[]) {
 export async function extractWikiPdfDocument(
   file: File
 ): Promise<WikiExtractedPdf> {
+  // Node runs the fake worker by import()ing ./pdf.worker.mjs next to pdf.mjs.
+  // next.config traces that file. Do not import pdf-parse/worker (it loads canvas).
   const { PDFParse } = await import("pdf-parse")
   const parser = new PDFParse({ data: Buffer.from(await file.arrayBuffer()) })
   const images: WikiExtractedPdfImage[] = []

@@ -1,6 +1,8 @@
 import { dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { wikiPdfTracingIncludes } from "./lib/wiki-pdf-trace.mjs"
+
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 /** @type {import('next').NextConfig} */
@@ -26,13 +28,15 @@ const nextConfig = {
   // bundling it makes Turbopack emit a CJS require() that throws
   // ERR_REQUIRE_ESM on the Node 24 server runtime.
   serverExternalPackages: ["pdf-parse", "jsdom"],
-  // The preview self-test reads this PDF from disk inside the serverless
-  // function. The file tracer does not follow that runtime path on its own.
-  outputFileTracingIncludes: {
-    "/api/wiki/extract/selftest": [
-      "./tests/fixtures/wiki-samples/it-password-reset-doc.pdf",
-    ],
-  },
+  // The self-test fixture is read from disk. pdf.js also import()s
+  // `./pdf.worker.mjs` beside legacy/build/pdf.mjs (a variable specifier, so
+  // the tracer skips it). Include that pnpm path on every extract route.
+  // Keys are Turbopack page names (`app/.../route`). A URL key such as
+  // `/api/wiki/chat` also matches the child chat routes, and excludes do not
+  // remove a file an include added. Do not import `pdf-parse/worker`: that
+  // entry loads @napi-rs/canvas. getText does not set cMapUrl or
+  // standardFontDataUrl, so those files stay out.
+  outputFileTracingIncludes: wikiPdfTracingIncludes(),
   turbopack: {
     root: __dirname,
   },

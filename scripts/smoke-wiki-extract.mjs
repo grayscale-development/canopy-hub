@@ -1,27 +1,29 @@
 import { spawn } from "node:child_process"
-import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 
+import { assertWikiExtractTraces } from "./check-wiki-extract-trace.mjs"
+
 const root = fileURLToPath(new URL("..", import.meta.url))
 const port = 35442
 const secret = "smoke-cron-secret"
-const tracePath = path.join(
-  root,
-  ".next/server/app/api/wiki/extract/selftest/route.js.nft.json"
-)
 
-const trace = JSON.parse(await readFile(tracePath, "utf8"))
-const traced = Array.isArray(trace.files) ? trace.files : []
-if (!traced.some((file) => String(file).includes("it-password-reset-doc.pdf"))) {
-  console.error("Self-test fixture is missing from the server trace.")
+try {
+  assertWikiExtractTraces(root)
+} catch (error) {
+  console.error(error instanceof Error ? error.message : error)
   process.exit(1)
 }
 
 const child = spawn(
   process.execPath,
-  [path.join(root, "node_modules/next/dist/bin/next"), "start", "-p", String(port)],
+  [
+    path.join(root, "node_modules/next/dist/bin/next"),
+    "start",
+    "-p",
+    String(port),
+  ],
   {
     cwd: root,
     detached: true,
@@ -30,7 +32,10 @@ const child = spawn(
       CRON_SECRET: secret,
       // Prove the locked production path. Preview is covered by vitest.
       VERCEL_ENV: "production",
-      NODE_OPTIONS: [process.env.NODE_OPTIONS, "--require ./scripts/block-canvas.cjs"]
+      NODE_OPTIONS: [
+        process.env.NODE_OPTIONS,
+        "--require ./scripts/block-canvas.cjs",
+      ]
         .filter(Boolean)
         .join(" "),
     },
@@ -88,7 +93,9 @@ try {
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       console.error(logs)
-      throw new Error(`next start exited ${child.exitCode} before the self-test.`)
+      throw new Error(
+        `next start exited ${child.exitCode} before the self-test.`
+      )
     }
     try {
       const response = await fetch(

@@ -74,6 +74,30 @@ No new dependency. `pnpm audit --prod` stays on the current tree. No Skia binary
 
 `pdf-parse` stays in `serverExternalPackages`. The vendored file is application source, so the server bundle contains the polyfill without a trace rule.
 
+### Worker file
+
+A preview of `3af1365` (`dpl_4bwDAnb6DmyLEo8S78sqCapB9FvL`) got past `DOMMatrix` and then `GET /api/wiki/extract/selftest` returned HTTP 500:
+
+```text
+Setting up fake worker failed: "Cannot find module '/var/task/node_modules/.pnpm/pdfjs-dist@5.4.296/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs' imported from /var/task/node_modules/.pnpm/pdfjs-dist@5.4.296/node_modules/pdfjs-dist/legacy/build/pdf.mjs".
+```
+
+On Node, `PDFWorker` disables the worker thread and `import()`s `GlobalWorkerOptions.workerSrc`. The pdf.js static block sets that to `./pdf.worker.mjs`, resolved next to `pdf.mjs`. The specifier is a variable, so the file tracer does not follow it. `next start` from the repo root still has the full `node_modules`, which is why the local smoke passed.
+
+`outputFileTracingIncludes` adds `./node_modules/.pnpm/pdfjs-dist@*/node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs` for every server route that imports `lib/wiki-extract` (`lib/wiki-pdf-trace.mjs`):
+
+- `/api/wiki/assets/[assetId]`
+- `/api/wiki/upload`
+- `/api/wiki/extract/selftest` (also the password-reset fixture)
+- `/api/wiki/import`
+- `/api/wiki/reindex`
+- `/api/wiki/chat`
+- `/settings/[section]` (Settings → Milo index calls `runMiloKnowledgeIndexAction`, which extracts storage files)
+
+Turbopack matches those keys against the page name `app/api/wiki/chat/route` (and `app/settings/[section]/page`). The glob is unanchored, so a key of `/api/wiki/chat` also matches `app/api/wiki/chat/flag/route` and the other chat child routes. `outputFileTracingExcludes` only skips modules while walking the graph. It does not remove a file an include added. The key therefore includes the `/route` or `/page` suffix, which the child routes do not contain. `[` `]` are escaped because that glob treats brackets as a character class.
+
+`getText` does not set `cMapUrl` or `standardFontDataUrl`. Those URLs appear only in commented screenshot code in `pdf-parse`. Cmaps and standard fonts are not loaded, so they are not included. `import "pdf-parse/worker"` is not used: `dist/worker/esm/index.js` imports `@napi-rs/canvas` before it can point at a worker. `PDFParse.setWorker` would still need the file on disk. The file the preview could not import is the one beside `pdf.mjs`, which is the file this include copies.
+
 ### Failures are visible
 
 `indexKnowledgeSource` writes `error_message` only when the caller passes `errorMessage`. `undefined` leaves the stored value alone. `null` clears it. A string stores a single line, clipped to 300 characters.
@@ -90,15 +114,14 @@ No new column. `knowledge_sources.error_message` is already nullable text. `wiki
 
 ### Built-output smoke
 
-`scripts/block-canvas.cjs` rejects `require("@napi-rs/canvas")`. `scripts/smoke-wiki-extract.mjs` runs after `pnpm build`:
+`scripts/block-canvas.cjs` rejects `require("@napi-rs/canvas")`. `scripts/check-wiki-extract-trace.mjs` reads the built `.nft.json` files. It fails if any extract route above is missing, if that trace omits `pdf.worker.mjs`, if the self-test trace omits `it-password-reset-doc.pdf`, if any other server trace lists `pdf.worker.mjs`, or if any other server trace lists `legacy/build/pdf.mjs` without the worker. `scripts/smoke-wiki-extract.mjs` runs that check before it starts the server, then:
 
-1. Confirms `.next/server/app/api/wiki/extract/selftest/route.js.nft.json` contains `it-password-reset-doc.pdf`.
-2. Starts `next start` on port 35442 with `NODE_OPTIONS=--require scripts/block-canvas.cjs` and `CRON_SECRET=smoke-cron-secret`.
-3. `GET /api/wiki/extract/selftest` with that bearer.
-4. Asserts `ok`, `chars >= 400`, `pages >= 1`, `ms < 5000`, and `preview` contains `Password Reset`.
-5. Stops the server. The `next start` process is its own process group. The script sends `SIGTERM`, waits, then `SIGKILL`, and exits with the result. Each poll aborts after 15 seconds so a stalled socket cannot sit past the 90 second deadline. The server is started with `VERCEL_ENV=production` so the bearer path is the one under test.
+1. Starts `next start` on port 35442 with `NODE_OPTIONS=--require scripts/block-canvas.cjs` and `CRON_SECRET=smoke-cron-secret`.
+2. `GET /api/wiki/extract/selftest` with that bearer.
+3. Asserts `ok`, `chars >= 400`, `pages >= 1`, `ms < 5000`, and `preview` contains `Password Reset`.
+4. Stops the server. The `next start` process is its own process group. The script sends `SIGTERM`, waits, then `SIGKILL`, and exits with the result. Each poll aborts after 15 seconds so a stalled socket cannot sit past the 90 second deadline. The server is started with `VERCEL_ENV=production` so the bearer path is the one under test.
 
-The Build job in `.github/workflows/test.yml` runs the script after `pnpm build`. Ports 3000–3003 are not used.
+The Build job in `.github/workflows/test.yml` runs `node scripts/check-wiki-extract-trace.mjs` and then the smoke script after `pnpm build`. Ports 3000–3003 are not used.
 
 Vitest covers `extractWikiDocumentText` on `it-password-reset-doc.pdf` (phrase `When to use this guide`) and the `error_message` clear/set behavior. Those tests do not call OpenAI.
 
@@ -111,7 +134,7 @@ Auth depends on `VERCEL_ENV`:
 - `preview`: the request is unauthenticated. Vercel Authentication already fronts preview deployments. The handler does not open Supabase and does not read user data.
 - `production`, and a local process where `VERCEL_ENV` is unset: `Authorization: Bearer <CRON_SECRET>`, compared with `timingSafeEqual`. A missing secret or a length mismatch is not a match. Or a signed-in user with `wiki.manage`, the same non-beta code the wiki admin actions use. The session helpers are imported only on this branch, so a preview request never evaluates the Supabase client.
 
-The cron path and the preview path do not open Supabase. The route does not mention `beta.1`. `outputFileTracingIncludes` for `/api/wiki/extract/selftest` includes `./tests/fixtures/wiki-samples/it-password-reset-doc.pdf`. The handler looks for that path from `process.cwd()` and from the module URL, walking parent directories, and otherwise uses an embedded copy of the same PDF.
+The cron path and the preview path do not open Supabase. The route does not mention `beta.1`. `outputFileTracingIncludes` for `/api/wiki/extract/selftest` includes `./tests/fixtures/wiki-samples/it-password-reset-doc.pdf` and the pdf.js worker. The handler looks for that path from `process.cwd()` and from the module URL, walking parent directories, and otherwise uses an embedded copy of the same PDF.
 
 ### Re-extract after deploy
 
@@ -142,6 +165,7 @@ Targets:
 | `it-password-reset-doc.pdf` | `chars >= 400`, text contains `Password Reset` and `When to use this guide`, under 2 s |
 | `chenoa-deck.pdf`, `rate-sheet.pdf` | Non-empty text |
 | Built self-test with canvas blocked | `ok: true`, `chars >= 400`, `pages >= 1`, `ms < 5000`, preview contains `Password Reset` |
+| Built traces for the extract routes | Each lists `pdf.worker.mjs`. The self-test also lists the fixture. No other trace lists the worker |
 | Asset trace before the fix | No `@napi-rs/canvas` and no linux Skia binary |
 | `pnpm audit --prod` | Clean, same ignore list as today |
 
