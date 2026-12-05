@@ -3,6 +3,7 @@ import { createEmbeddingsWithOpenAI } from "@/lib/ai/provider"
 import {
   EMBEDDING_THRESHOLD,
   hashDuplicatePassage,
+  loadDuplicateCorpus,
   NEAR_EXACT_THRESHOLD,
   nearExactScore,
   wikiPassages,
@@ -110,5 +111,66 @@ describe("duplicate matching fixture", () => {
       "outer",
       "child",
     ])
+  })
+})
+
+describe("revision read batches", () => {
+  function corpusClient() {
+    const revisionBatches: number[] = []
+    const ids = Array.from(
+      { length: 25 },
+      (_, index) => `page-${String(index).padStart(2, "0")}`
+    )
+    const client = {
+      from(table: string) {
+        let selected = ""
+        const query = {
+          select: (columns: string) => {
+            selected = columns
+            return query
+          },
+          order: () => query,
+          range: () => query,
+          in: (_key: string, value: unknown[]) => {
+            if (table === "wiki_page_revisions")
+              revisionBatches.push(value.length)
+            return query
+          },
+          then: (resolve: (value: unknown) => unknown) => {
+            const data =
+              table === "wiki_page_revisions"
+                ? []
+                : selected === "id"
+                  ? ids.map((id) => ({ id }))
+                  : ids.map((id, index) => ({
+                      id,
+                      short_id: index + 1,
+                      parent_id: null,
+                      type: "page",
+                      slug: id,
+                      title: id,
+                      status: "published",
+                      current_revision_id: `rev-${id}`,
+                      created_at: "2026-01-01T00:00:00.000Z",
+                    }))
+            return Promise.resolve({ data, error: null }).then(resolve)
+          },
+        }
+        return query
+      },
+    }
+    return {
+      client: client as unknown as Parameters<typeof loadDuplicateCorpus>[0],
+      revisionBatches,
+    }
+  }
+
+  it("uses batches of 20 for the scan and 100 for an interactive read", async () => {
+    const job = corpusClient()
+    await loadDuplicateCorpus(job.client, true)
+    expect(job.revisionBatches).toEqual([20, 5])
+    const interactive = corpusClient()
+    await loadDuplicateCorpus(interactive.client, false)
+    expect(interactive.revisionBatches).toEqual([25])
   })
 })

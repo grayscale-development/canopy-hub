@@ -33,7 +33,6 @@ import {
   getDefaultWikiRepository,
   getWikiRepositoryByShortId,
 } from "@/lib/wiki-repositories"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import {
   buildWikiBreadcrumbs,
   fetchWikiTagAssignments,
@@ -235,16 +234,6 @@ export default async function WikiPage({
 
   if (!user) {
     redirect("/login")
-  }
-
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-
-  if (!canAccessBeta1) {
-    redirect("/home")
   }
 
   const canManageWiki = await userHasPermissionCode({

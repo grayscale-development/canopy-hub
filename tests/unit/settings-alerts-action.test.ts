@@ -19,14 +19,33 @@ const mocks = vi.hoisted(() => ({
         : null,
     error: null,
   })),
-  scan: vi.fn(async () => ({
-    skipped: false as const,
-    pages: 7,
-    opened: 2,
-    updated: 3,
-    written: 5,
-    skippedCount: 0,
-  })),
+  scan: vi.fn(
+    async (): Promise<
+      | {
+          skipped: true
+          reason: "in_progress" | "unchanged"
+          stateSaved?: false
+        }
+      | {
+          skipped: false
+          pages: number
+          opened: number
+          updated: number
+          written: number
+          skippedCount: number
+          partial?: true
+          resume?: true
+          stateSaved?: false
+        }
+    > => ({
+      skipped: false,
+      pages: 7,
+      opened: 2,
+      updated: 3,
+      written: 5,
+      skippedCount: 0,
+    })
+  ),
   admin: vi.fn(),
   notifier: vi.fn(),
 }))
@@ -113,5 +132,30 @@ describe("runWikiAlertsAction", () => {
     expect(mocks.rpc.mock.calls.at(-1)?.[0]).toBe(
       "release_wiki_alert_manual_scan"
     )
+  })
+  it("reports a scan lease as already running and a resumed scan as partial", async () => {
+    mocks.scan.mockResolvedValueOnce({
+      skipped: true,
+      reason: "in_progress",
+    })
+    expect(await runWikiAlertsAction()).toEqual({
+      ok: false,
+      message: "An alerts check is already running. Please try again later.",
+    })
+    mocks.scan.mockResolvedValueOnce({
+      skipped: false,
+      pages: 2,
+      opened: 0,
+      updated: 0,
+      written: 0,
+      skippedCount: 0,
+      resume: true,
+    })
+    expect(await runWikiAlertsAction()).toMatchObject({
+      ok: true,
+      pages: 2,
+      partial: true,
+      unchanged: false,
+    })
   })
 })

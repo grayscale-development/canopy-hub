@@ -261,7 +261,6 @@ const cases = [
 
 const userContext = {
   capabilities: {
-    "beta.1": true,
     "wiki.manage": false,
     "settings.access": false,
     "permissions.access": false,

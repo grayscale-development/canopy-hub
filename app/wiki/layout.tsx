@@ -5,7 +5,6 @@ import {
   WikiRepositoryNavigation,
 } from "@/components/wiki/wiki-navigation-shell"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
@@ -43,22 +42,11 @@ export default async function WikiLayout({
     redirect("/login")
   }
 
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
-
-  if (!canAccessBeta1) {
-    redirect("/home")
-  }
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 
   let nodes: WikiNodeRow[] = []
   let tags: WikiTagRow[] = []

@@ -3,11 +3,11 @@ import crypto from "node:crypto"
 
 import { NextResponse } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
+  clipWikiExtractError,
   extractWikiDocumentText,
   extractWikiVideoText,
 } from "@/lib/wiki-extract"
@@ -53,20 +53,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 
-  if (!canAccessBeta1 || !canManageWiki) {
+  if (!canManageWiki) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
@@ -275,12 +268,15 @@ export async function POST(request: Request) {
   }
 
   let extractedText = ""
+  let extractError: string | null | undefined
   if (kind === "document") {
     try {
       extractedText = await extractWikiDocumentText(file)
+      extractError = null
     } catch (error) {
       extractedText = ""
-      console.error("Wiki document extraction failed", error)
+      extractError = clipWikiExtractError(error)
+      console.error("Wiki document extraction failed", extractError)
     }
   } else if (kind === "video" && !deferVideoProcessing) {
     try {
@@ -336,6 +332,7 @@ export async function POST(request: Request) {
       pageTitle: pageNode.title,
       pagePath,
       isPagePublished: isPublishedWikiBranch(nodes, pageNode),
+      extractError,
     })
   }
 

@@ -1,7 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { wikiTagDirectoryUrl, type WikiTagRow } from "@/lib/wiki"
 import { resolveWikiKnowledgeRows } from "@/lib/wiki-knowledge-urls"
@@ -10,16 +8,16 @@ import { rankWikiTags } from "@/lib/wiki-tag-similarity"
 
 export const runtime = "nodejs"
 
-const WIKI_SEARCH_SOURCE_TYPES = [
+const SEARCH_SOURCE_TYPES = [
   "newsletter",
   "report",
   "support",
   "site",
   "employee",
   "branch",
+  "wiki_page",
+  "wiki_asset",
 ]
-
-const BETA_SEARCH_SOURCE_TYPES = ["wiki_page", "wiki_asset"]
 
 interface KnowledgeSearchRow {
   chunk_id: string
@@ -75,18 +73,10 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-
   const { data, error } = await supabase.rpc("match_knowledge_chunks_keyword", {
     search_query: query,
     match_count: 12,
-    source_types: canAccessBeta1
-      ? [...WIKI_SEARCH_SOURCE_TYPES, ...BETA_SEARCH_SOURCE_TYPES]
-      : WIKI_SEARCH_SOURCE_TYPES,
+    source_types: SEARCH_SOURCE_TYPES,
   })
 
   if (error) {
@@ -97,13 +87,6 @@ export async function GET(request: NextRequest) {
   const bySource = new Map<string, KnowledgeSearchRow>()
 
   for (const row of rows) {
-    if (
-      !canAccessBeta1 &&
-      (row.source_url?.startsWith("/wiki") || row.source_id === "wiki")
-    ) {
-      continue
-    }
-
     const existing = bySource.get(row.source_id)
     if (!existing || row.similarity > existing.similarity) {
       bySource.set(row.source_id, row)
@@ -123,22 +106,19 @@ export async function GET(request: NextRequest) {
   }))
 
   const candidates: WikiTagRow[] = []
-  let semantic: WikiTagRow[] = []
-  if (canAccessBeta1) {
-    const semanticPromise = matchSemanticWikiTags(supabase, query)
-    const pageSize = 1000
-    for (let offset = 0; ; offset += pageSize) {
-      const { data: page, error: tagError } = await supabase
-        .from("wiki_tags")
-        .select("id,name,scope,section_id")
-        .order("id")
-        .range(offset, offset + pageSize - 1)
-      if (tagError) break
-      candidates.push(...((page ?? []) as WikiTagRow[]))
-      if (!page || page.length < pageSize) break
-    }
-    semantic = await semanticPromise
+  const semanticPromise = matchSemanticWikiTags(supabase, query)
+  const pageSize = 1000
+  for (let offset = 0; ; offset += pageSize) {
+    const { data: page, error: tagError } = await supabase
+      .from("wiki_tags")
+      .select("id,name,scope,section_id")
+      .order("id")
+      .range(offset, offset + pageSize - 1)
+    if (tagError) break
+    candidates.push(...((page ?? []) as WikiTagRow[]))
+    if (!page || page.length < pageSize) break
   }
+  const semantic = await semanticPromise
   const sectionIds = [
     ...new Set(
       candidates.flatMap((tag) => (tag.section_id ? [tag.section_id] : []))

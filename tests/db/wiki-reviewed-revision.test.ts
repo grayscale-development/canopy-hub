@@ -54,8 +54,8 @@ async function createMiloManager(admin: SupabaseClient) {
   const permissions = await admin
     .from("permissions")
     .select("id")
-    .in("code", ["beta.1", "wiki.manage"])
-  if (permissions.error || permissions.data.length !== 2)
+    .in("code", ["wiki.manage"])
+  if (permissions.error || permissions.data.length !== 1)
     throw permissions.error ?? new Error("Missing permissions")
   const granted = await admin.from("user_permissions").insert(
     permissions.data.map((permission) => ({

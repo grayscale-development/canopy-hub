@@ -91,7 +91,8 @@ vi.mock("@/components/wiki/wiki-tags-manage", () => ({
 }))
 vi.mock("@/lib/permissions", () => ({
   userHasPermissionCode: vi.fn(
-    async ({ code }: { code: string }) => code === "beta.1" || state.canManage
+    async ({ code }: { code: string }) =>
+      code === "wiki.manage" && state.canManage
   ),
 }))
 vi.mock("@/lib/supabase/server", () => ({
@@ -364,6 +365,7 @@ describe("Wiki landing page", () => {
       })
     )
 
+    expect(state.redirect).not.toHaveBeenCalled()
     expect(screen.queryByText("Revision history")).not.toBeInTheDocument()
     expect(screen.queryByText("Can restore")).not.toBeInTheDocument()
     expect(screen.queryByText("Historical page")).not.toBeInTheDocument()

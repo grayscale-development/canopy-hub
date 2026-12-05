@@ -2,7 +2,6 @@ import type { Metadata } from "next"
 import { notFound, redirect } from "next/navigation"
 
 import { WikiMoveScreen } from "@/components/wiki/wiki-move-screen"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import { WIKI_MANAGE_PERMISSION } from "@/lib/wiki"
@@ -79,19 +78,11 @@ export default async function WikiMovePage({
     userName: displayName(user),
     query,
   })
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
-  if (!canAccessBeta1) redirect("/home")
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
   if (!canManageWiki) {
     void screenPromise.catch(() => undefined)
     notFound()

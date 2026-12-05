@@ -10,7 +10,7 @@ Wiki draft pages and active assets remain in the index. Imported Wiki drafts are
 the exception: they are intentionally held out until published, so an unfinished
 bulk import cannot surface in Milo. Their index status means
 index availability, not publication. Database RLS checks the live Wiki node and
-all ancestors, `beta.1`, and `wiki.manage`. Standard Wiki viewers see fully
+all ancestors and `wiki.manage`. Signed-in viewers see fully
 published branches; Wiki managers see drafts; archived branches remain excluded.
 The Milo Wiki views apply the same rule to selects, searches, aggregates, and tag
 page titles. Storage checks the branch before listing, signing, or reading assets.
@@ -24,7 +24,7 @@ both `settings.access` and `permissions.access`.
 
 ## Edit access
 
-The chat server derives the caller's Beta, Wiki management, Settings and
+The chat server derives the caller's Wiki management, Settings and
 permission-directory capabilities from their authenticated session. Milo receives
 these facts in its instructions, and `my_capabilities` checks the live session
 again. Client and model inputs cannot grant permissions. Milo can draft an edit, but
@@ -42,7 +42,7 @@ requires the stored proposal and displayed metadata to match. Adjustments use th
 server-held target and state, so changing a message's node or blocks cannot
 redirect a write. The server limits proposal size and database writes per user.
 
-The authenticated action and database function independently recheck Beta and
+The authenticated action and database function independently recheck
 `wiki.manage`, thread and message ownership, and page/ancestor availability.
 The database transaction applies the stored blocks through
 `apply_wiki_reviewed_revision` with the stored base, records user, thread,
@@ -62,7 +62,7 @@ model-generated facts trustworthy: the manager must review the proposal.
 | Reports      | Signed-in users; no report permission gate                                                                            | `app/reports/page.tsx`, every current `app/reports/*/page.tsx`, `lib/reports.ts`; data grants in `202607270001_source_neutral_data_sync_refactor.sql`       |
 | Employee     | Signed-in users; directory and profile are unscoped by caller                                                         | `app/people/page.tsx`, `app/employee/[employeeId]/page.tsx`, `lib/hub-data.ts`; `data.employee_directory_rows` and data schema grants in the same migration |
 | Branch       | Signed-in users; directory and profile are unscoped by caller                                                         | `app/branches/page.tsx`, `app/branch/[branchId]/page.tsx`, `lib/hub-data.ts`; `data.branches_directory_rows` and data schema grants in the same migration   |
-| Site         | Current curated public routes require sign-in; Wiki requires Beta; Settings requires its existing section permissions | Catalog in `indexCuratedSiteKnowledge`; `app/wiki/[[...path]]/page.tsx`, `app/settings/page.tsx`, `app/settings/[section]/page.tsx`                         |
+| Site         | Current curated public routes require sign-in; Wiki requires sign-in; Settings requires its existing section permissions | Catalog in `indexCuratedSiteKnowledge`; `app/wiki/[[...path]]/page.tsx`, `app/settings/page.tsx`, `app/settings/[section]/page.tsx`                            |
 
 Only the current curated site routes and known Settings sections are accepted;
 unknown site routes are denied. Report/employee/branch index records are trusted
@@ -111,7 +111,7 @@ only curated sources and files does not demonstrate Wiki index coverage.
 - Unit/API tests cover user-client propagation, denied snippets/citations,
   draft indexing, user Storage access, and MCP bearer-only rejection.
 - `tests/db/milo-permissions.test.ts` covers real RLS with manager, Wiki viewer,
-  settings user, and a user without Beta access; direct tools, snippets/citations,
+  settings user, and a signed-in user with no permissions; direct tools, snippets/citations,
   asset signing/reading, publication/ancestor changes without reindexing,
   public source classes, site gates, and rejection of source/chunk forgery.
 - Run DB tests only against a fresh local Supabase test stack. The fixtures use
