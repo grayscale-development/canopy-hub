@@ -7,7 +7,6 @@ import { NEWSLETTER_BUCKET, parseNewsletterFileName } from "@/lib/newsletters"
 import {
   ADVANCED_SETTINGS_ACCESS_PERMISSION,
   AI_SETTINGS_ACCESS_PERMISSION,
-  BETA_1_PERMISSION,
   DATA_SYNC_RUN_PERMISSION,
   PERMISSIONS_ACCESS_PERMISSION,
   SETTINGS_ACCESS_PERMISSION,
@@ -66,26 +65,20 @@ async function getAiSettingsClient() {
     redirect("/login")
   }
 
-  const [canViewSettings, canAccessAiSettings, canAccessBeta1] =
-    await Promise.all([
-      userHasPermissionCode({
-        supabase,
-        userId: user.id,
-        code: SETTINGS_ACCESS_PERMISSION,
-      }),
-      userHasPermissionCode({
-        supabase,
-        userId: user.id,
-        code: AI_SETTINGS_ACCESS_PERMISSION,
-      }),
-      userHasPermissionCode({
-        supabase,
-        userId: user.id,
-        code: BETA_1_PERMISSION,
-      }),
-    ])
+  const [canViewSettings, canAccessAiSettings] = await Promise.all([
+    userHasPermissionCode({
+      supabase,
+      userId: user.id,
+      code: SETTINGS_ACCESS_PERMISSION,
+    }),
+    userHasPermissionCode({
+      supabase,
+      userId: user.id,
+      code: AI_SETTINGS_ACCESS_PERMISSION,
+    }),
+  ])
 
-  if (!canViewSettings || !canAccessAiSettings || !canAccessBeta1) {
+  if (!canViewSettings || !canAccessAiSettings) {
     throw new Error("Unauthorized")
   }
 

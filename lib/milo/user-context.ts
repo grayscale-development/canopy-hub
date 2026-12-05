@@ -3,7 +3,6 @@ import "server-only"
 import {
   ADVANCED_SETTINGS_ACCESS_PERMISSION,
   AI_SETTINGS_ACCESS_PERMISSION,
-  BETA_1_PERMISSION,
   PERMISSIONS_ACCESS_PERMISSION,
   SETTINGS_ACCESS_PERMISSION,
 } from "@/lib/permission-codes"
@@ -18,7 +17,6 @@ export async function getMiloUserContext(
   user: { id: string }
 ) {
   const codes = [
-    BETA_1_PERMISSION,
     WIKI_MANAGE_PERMISSION,
     SETTINGS_ACCESS_PERMISSION,
     PERMISSIONS_ACCESS_PERMISSION,

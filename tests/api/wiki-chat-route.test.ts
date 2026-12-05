@@ -378,21 +378,11 @@ describe("/api/wiki/chat route", () => {
     testState.candidates = [{ id: "page", title: "Policy" }]
     testState.editablePages = new Set(["page", "page-2"])
     testState.tables.permissions = [
-      {
-        id: "permission-beta-1",
-        code: "beta.1",
-      },
       { id: "permission-wiki", code: "wiki.manage" },
       { id: "permission-settings", code: "settings.access" },
       { id: "permission-directory", code: "permissions.access" },
     ]
-    testState.tables.user_permissions = [
-      {
-        id: "user-permission-beta-1",
-        user_id: "user-1",
-        permission_id: "permission-beta-1",
-      },
-    ]
+    testState.tables.user_permissions = []
     testState.tables.ai_chat_threads = []
     testState.tables.ai_chat_messages = []
     testState.tables.ai_chat_citations = []
@@ -432,7 +422,7 @@ describe("/api/wiki/chat route", () => {
     ]
     expect((await DELETE(deletion(id))).status).toBe(401)
     testState.user = { id: "other" }
-    expect((await DELETE(deletion(id))).status).toBe(403)
+    expect((await DELETE(deletion(id))).status).toBe(404)
     testState.user = { id: "user-1" }
     expect((await DELETE(deletion(otherId))).status).toBe(404)
     expect((await DELETE(deletion(id))).status).toBe(200)
@@ -466,7 +456,7 @@ describe("/api/wiki/chat route", () => {
     expect(testState.tables.ai_chat_message_flags).toHaveLength(1)
   })
 
-  it("only records stops for the signed-in beta user's own user message", async () => {
+  it("only records stops for the signed-in user's own user message", async () => {
     const { POST } = await import("@/app/api/wiki/chat/stop/route")
     const threadId = "11111111-1111-4111-8111-111111111111"
     const userMessageId = "22222222-2222-4222-8222-222222222222"
@@ -478,7 +468,7 @@ describe("/api/wiki/chat route", () => {
     const body = { threadId, userMessageId }
     expect((await POST(request(body))).status).toBe(401)
     testState.user = { id: "other" }
-    expect((await POST(request(body))).status).toBe(403)
+    expect((await POST(request(body))).status).toBe(404)
     testState.user = { id: "user-1" }
     expect(
       (await POST(request({ ...body, userMessageId: "bad" }))).status
@@ -890,8 +880,8 @@ describe("/api/wiki/chat route", () => {
     })
   })
 
-  it("rejects users without Beta before reading forged capabilities", async () => {
-    testState.user = { id: "no-beta" }
+  it("lets a signed-in user with no permissions chat and ignores forged capabilities", async () => {
+    testState.user = { id: "no-permissions" }
     const { POST } = await import("@/app/api/wiki/chat/route")
     const { answerKnowledgeQuestion } = await import("@/lib/wiki-ai")
     vi.mocked(answerKnowledgeQuestion).mockClear()
@@ -904,9 +894,19 @@ describe("/api/wiki/chat route", () => {
         }),
       })
     )
-    expect(response.status).toBe(403)
-    expect(answerKnowledgeQuestion).not.toHaveBeenCalled()
-    expect(testState.tables.ai_chat_threads).toHaveLength(0)
+    expect(response.status).toBe(200)
+    await response.text()
+    expect(answerKnowledgeQuestion).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userContext: expect.objectContaining({
+          capabilities: expect.objectContaining({ "wiki.manage": false }),
+        }),
+      })
+    )
+    const context = vi.mocked(answerKnowledgeQuestion).mock.calls[0]?.[0] as {
+      userContext?: { capabilities?: Record<string, boolean> }
+    }
+    expect(context.userContext?.capabilities).not.toHaveProperty("beta.1")
   })
 
   it("passes server-derived capabilities for viewers and managers, ignoring forged body fields", async () => {
@@ -941,7 +941,6 @@ describe("/api/wiki/chat route", () => {
         expect.objectContaining({
           userContext: {
             capabilities: {
-              "beta.1": true,
               "wiki.manage": canManage,
               "settings.access": false,
               "permissions.access": false,

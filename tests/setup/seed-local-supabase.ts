@@ -23,7 +23,6 @@ const TEST_PERMISSION_CODES = [
   "wiki.manage",
   "ai.settings.access",
   "feedback.manage",
-  "beta.1",
   "department-dashboard.events.view",
   "newsletters.upload",
 ] as const
@@ -39,7 +38,6 @@ const TEST_PERMISSION_NAMES: Record<
   "wiki.manage": "Edit Wiki",
   "ai.settings.access": "Access AI Settings",
   "feedback.manage": "Manage Feedback",
-  "beta.1": "Beta 1",
   "department-dashboard.events.view": "View Department Dashboard Events",
   "newsletters.upload": "Upload Newsletters",
 }
@@ -973,19 +971,18 @@ async function seedLocalData({
       "data-sync.run",
       "ai.settings.access",
       "feedback.manage",
-      "beta.1",
     ],
   })
   await grantPermissions({
     supabase,
     userId: wikiManager.id,
-    codes: ["wiki.manage", "beta.1"],
+    codes: ["wiki.manage"],
   })
 
   await grantPermissions({
     supabase,
     userId: standard.id,
-    codes: ["beta.1"],
+    codes: [],
   })
   await seedWiki(supabase, wikiManager.id)
   await seedSupportDirectory(supabase)

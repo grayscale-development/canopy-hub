@@ -47,8 +47,6 @@ import {
   parseNewsletterFileName,
   type NewsletterFileSummary,
 } from "@/lib/newsletters"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 
 export const metadata = {
@@ -333,12 +331,7 @@ export default async function HomePage() {
     redirect("/login")
   }
 
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-  const helpfulResourceLinks = getHelpfulResourceLinks(canAccessBeta1)
+  const helpfulResourceLinks = getHelpfulResourceLinks()
 
   const googleIdentity = user.identities?.find(
     (identity) => identity.provider === "google"

@@ -622,7 +622,7 @@ describe("floating Milo", () => {
     expect(localStorage.getItem("milo-position:test-user")).toBe(saved)
   })
 
-  it("gates login and signed-out users and removes Milo without beta access", async () => {
+  it("gates login and signed-out users and removes Milo when the launcher is off", async () => {
     const user = userEvent.setup()
     const view = render(<Harness signedIn={false} />)
     expect(screen.queryByRole("button", { name: "Ask Milo" })).toBeNull()

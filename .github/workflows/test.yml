@@ -156,6 +156,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Check wiki PDF file traces
+        run: node scripts/check-wiki-extract-trace.mjs
+
+      - name: Smoke wiki PDF extraction
+        run: node scripts/smoke-wiki-extract.mjs
+
   db:
     name: 5. Local Supabase DB and RLS tests
     runs-on: ubuntu-latest

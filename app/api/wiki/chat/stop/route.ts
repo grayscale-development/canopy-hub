@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
-import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 
 const stopSchema = z.object({
@@ -17,14 +15,6 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser()
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-
-  const canAccess = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-  if (!canAccess)
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
   const payload = stopSchema.safeParse(await request.json().catch(() => null))
   if (!payload.success)

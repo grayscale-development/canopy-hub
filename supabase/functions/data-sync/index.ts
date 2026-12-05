@@ -30,6 +30,7 @@ import {
 } from "../_shared/ingest-log.ts";
 import { jsonResponse } from "../_shared/utils.ts";
 import type { Env } from "../_shared/env.ts";
+import { refreshEmployeeLatestContextAfterSync } from "../_shared/employee-context-refresh.ts";
 import { createQueueHandoff } from "../_shared/sync-handoff.ts";
 import { SYNC_RUN_LOOKBACK_MS, type SyncRunToday } from "../_shared/sync-dispatch.ts";
 import { parseQueue } from "../_shared/sync-queue.ts";
@@ -1009,6 +1010,42 @@ Deno.serve(async (req) => {
         fromSourceKey: source.source_key,
         reason: status === "partial" ? "partial" : "success",
       });
+    }
+
+    // After the chain hand-off. On Edge, waitUntil keeps this off the
+    // response. The await fallback is only for a runtime without waitUntil,
+    // and it must not run before the next source is posted. The department
+    // snapshot refresh above is unchanged and still starts before the hand-off.
+    if (!shouldContinue && source.source_key === "production_data" && status === "success") {
+      const employeeContextRefresh = refreshEmployeeLatestContextAfterSync({
+        sourceKey: source.source_key,
+        status,
+        terminal: true,
+        refresh: async () => {
+          const { error } = await retryOnceOnTimeout(
+            () => getServiceClient().schema("data").rpc("refresh_employee_latest_context"),
+            (result) => Boolean(result.error && isStatementTimeout(result.error)),
+          );
+          return { error: error ? { message: error.message } : null };
+        },
+        recordAlert: async (message, durationMs) => {
+          await recordSyncAlert({
+            kind: "refresh_failed",
+            sourceKey: source.source_key,
+            runId,
+            durationMs,
+            message,
+          });
+        },
+        logError: (message, fields) => {
+          log("error", message, fields ?? {});
+        },
+      });
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) {
+        EdgeRuntime.waitUntil(employeeContextRefresh);
+      } else {
+        await employeeContextRefresh;
+      }
     }
 
     log("info", "data-sync completed", {

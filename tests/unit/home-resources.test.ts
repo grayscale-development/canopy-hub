@@ -1,31 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import {
-  CANOPY_WIKI_URL,
-  getHelpfulResourceLinks,
-  LEGACY_TRAINING_WIKI_URL,
-} from "@/lib/home-resources"
+import { CANOPY_WIKI_URL, getHelpfulResourceLinks } from "@/lib/home-resources"
 
 describe("getHelpfulResourceLinks", () => {
-  it("uses the Hub wiki for users with beta access", () => {
-    const [wikiLink] = getHelpfulResourceLinks(true)
+  it("links every user to the Hub wiki", () => {
+    const [wikiLink] = getHelpfulResourceLinks()
 
     expect(wikiLink).toMatchObject({
       href: "/wiki/1",
       external: false,
     })
     expect(CANOPY_WIKI_URL).toBe("/wiki/1")
-  })
-
-  it("uses the external legacy wiki for users without beta access", () => {
-    const [wikiLink] = getHelpfulResourceLinks(false)
-
-    expect(wikiLink).toMatchObject({
-      href: "https://sites.google.com/canopymortgage.com/trainingwiki/home?authuser=0",
-      external: true,
-    })
-    expect(LEGACY_TRAINING_WIKI_URL).toBe(
-      "https://sites.google.com/canopymortgage.com/trainingwiki/home?authuser=0"
-    )
   })
 })

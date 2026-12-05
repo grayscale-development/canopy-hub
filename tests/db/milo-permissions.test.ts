@@ -301,9 +301,9 @@ dbDescribe("Milo user permission enforcement", () => {
       const { data: permissions, error } = await admin
         .from("permissions")
         .select("id,code")
-        .in("code", ["beta.1", "wiki.manage"])
+        .in("code", ["wiki.manage"])
       expect(error).toBeNull()
-      expect(permissions).toHaveLength(2)
+      expect(permissions).toHaveLength(1)
       expect(
         (
           await admin.from("user_permissions").insert(
@@ -333,7 +333,7 @@ dbDescribe("Milo user permission enforcement", () => {
       expect(managerResult).toMatchObject({
         ok: true,
         content: {
-          capabilities: { "beta.1": true, "wiki.manage": true },
+          capabilities: { "wiki.manage": true },
           wikiManagers: null,
         },
       })
@@ -345,7 +345,7 @@ dbDescribe("Milo user permission enforcement", () => {
       expect(viewerResult).toMatchObject({
         ok: true,
         content: {
-          capabilities: { "beta.1": true, "wiki.manage": false },
+          capabilities: { "wiki.manage": false },
           wikiManagers: null,
         },
       })
@@ -357,7 +357,7 @@ dbDescribe("Milo user permission enforcement", () => {
       expect(outsiderResult).toMatchObject({
         ok: true,
         content: {
-          capabilities: { "beta.1": false, "wiki.manage": false },
+          capabilities: { "wiki.manage": false },
           wikiManagers: null,
         },
       })
@@ -772,7 +772,7 @@ dbDescribe("Milo user permission enforcement", () => {
         (await callMiloMcpTool("knowledge_search", { query: token }, outsider))
           .sources
       )
-    ).toEqual([])
+    ).toHaveLength(2)
     expect(
       (
         await admin
@@ -855,13 +855,24 @@ dbDescribe("Milo user permission enforcement", () => {
       outsider
     )
     expect(publicResult.ok).toBe(true)
-    expect(publicResult.sources?.map((source) => source.url).sort()).toEqual(
+    expect(
+      (publicResult.sources ?? [])
+        .filter((source) =>
+          `${source.title ?? ""} ${source.snippet ?? ""}`.includes(catalogToken)
+        )
+        .map((source) => source.url)
+        .sort()
+    ).toEqual(
       [
         "/reports/corporate-turn-times",
         "/employee/example",
         "/branch/example",
         "/home",
+        "/wiki",
       ].sort()
+    )
+    expect(publicResult.sources?.map((source) => source.url)).not.toContain(
+      "/settings"
     )
     const viewerResult = await callMiloMcpTool(
       "knowledge_search",

@@ -100,11 +100,11 @@ for (const viewport of [
   })
 }
 
-test("@wiki-reviewed users without beta access never see or request Milo", async ({
+test("@wiki-reviewed a signed-in user with no permissions can open Milo", async ({
   page,
 }) => {
   const admin = serviceWiki()
-  const email = `milo-no-beta-${crypto.randomUUID()}@canopy.test`
+  const email = `milo-no-permission-${crypto.randomUUID()}@canopy.test`
   const created = await admin.auth.admin.createUser({
     email,
     password: "canopy-test-password",
@@ -121,14 +121,11 @@ test("@wiki-reviewed users without beta access never see or request Milo", async
     await page.goto("/home")
     await expect(
       page.getByRole("button", { name: "Ask Milo", exact: true })
-    ).toHaveCount(0)
-    await expect(page.getByRole("textbox", { name: "Ask Milo" })).toHaveCount(0)
-    await page.keyboard.press("Control+j")
-    await expect(page.getByRole("dialog", { name: /Milo|Search/ })).toHaveCount(
-      0
-    )
+    ).toBeVisible()
+    await page.getByRole("button", { name: "Ask Milo", exact: true }).click()
+    await expect(page.getByRole("dialog", { name: "Milo" })).toBeVisible()
     await expect(page.getByText("Forbidden")).toHaveCount(0)
-    expect(miloRequests).toBe(0)
+    expect(miloRequests).toBeGreaterThan(0)
   } finally {
     await admin.auth.admin.deleteUser(created.data.user.id)
   }

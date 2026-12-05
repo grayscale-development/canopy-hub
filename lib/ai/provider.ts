@@ -88,23 +88,31 @@ export async function createEmbeddingsWithOpenAI(
   return response.data.map((item) => item.embedding)
 }
 
-export async function createChatResponseWithOpenAI({
-  model,
-  input,
-  instructions,
-  prompt_cache_key,
-}: {
-  model: string
-  input: string
-  instructions?: string
-  prompt_cache_key?: string
-}) {
-  const client = getOpenAIClient()
-  return client.responses.create({
+export async function createChatResponseWithOpenAI(
+  {
     model,
     input,
     instructions,
     prompt_cache_key,
+  }: {
+    model: string
+    input: string
+    instructions?: string
+    prompt_cache_key?: string
+  },
+  options?: { timeoutMs?: number }
+) {
+  const client = getOpenAIClient()
+  const body = {
+    model,
+    input,
+    instructions,
+    prompt_cache_key,
+  }
+  if (!options?.timeoutMs) return client.responses.create(body)
+  return client.responses.create(body, {
+    timeout: options.timeoutMs,
+    maxRetries: 0,
   })
 }
 

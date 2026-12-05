@@ -2,7 +2,6 @@ import { NextResponse } from "next/server"
 import { revalidatePath } from "next/cache"
 
 import { logAiAction } from "@/lib/ai-action-log"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 import {
@@ -26,12 +25,13 @@ export async function POST(request: Request) {
   } = await supabase.auth.getUser()
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  const permissions = await Promise.all(
-    [BETA_1_PERMISSION, WIKI_MANAGE_PERMISSION].map((code) =>
-      userHasPermissionCode({ supabase, userId: user.id, code })
-    )
+  if (
+    !(await userHasPermissionCode({
+      supabase,
+      userId: user.id,
+      code: WIKI_MANAGE_PERMISSION,
+    }))
   )
-  if (permissions.some((allowed) => !allowed))
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   const body = await request.json().catch(() => null)
   if (!body || typeof body.id !== "string" || !body.id)

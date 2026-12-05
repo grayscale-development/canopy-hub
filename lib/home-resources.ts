@@ -1,14 +1,12 @@
 export const CANOPY_WIKI_URL = "/wiki/1"
-export const LEGACY_TRAINING_WIKI_URL =
-  "https://sites.google.com/canopymortgage.com/trainingwiki/home?authuser=0"
 
-export function getHelpfulResourceLinks(canAccessBeta1: boolean) {
+export function getHelpfulResourceLinks() {
   return [
     {
       label: "Canopy Wiki",
       description: "Training, process guides, and team reference material.",
-      href: canAccessBeta1 ? CANOPY_WIKI_URL : LEGACY_TRAINING_WIKI_URL,
-      external: !canAccessBeta1,
+      href: CANOPY_WIKI_URL,
+      external: false,
       image: "/training-wiki.jpg",
     },
     {

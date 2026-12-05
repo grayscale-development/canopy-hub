@@ -123,19 +123,58 @@ dbDescribe("alerts scan duplicate detection", { timeout: 60_000 }, () => {
 
       // Scope the job to its own fixtures; the real singleton watermark is
       // shared by all CI database tests, so keep this test's state in memory.
+      // The claim update filters with .or(); a missing method throws before
+      // PostgREST and the scan reports that the state could not be saved.
       let scanState: Record<string, unknown> | null = null
+      let pending: {
+        op: "insert" | "update"
+        values: Record<string, unknown>
+      } | null = null
+      let leaseFilter: string | null = null
+      const leaseOpen = (current: unknown, filter: string) => {
+        const value = typeof current === "string" ? current : null
+        return filter.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).some((part) => {
+          if (part === "run_started_at.is.null") return value == null
+          const less = part.match(/^run_started_at\.lt\."([^"]*)"$/)
+          if (less) return value != null && value < less[1]
+          const greater = part.match(/^run_started_at\.gt\."([^"]*)"$/)
+          if (greater) return value != null && value > greater[1]
+          return false
+        })
+      }
       const stateQuery = {
         select: () => stateQuery,
         eq: () => stateQuery,
+        or: (filter: string) => {
+          leaseFilter = filter
+          return stateQuery
+        },
         update: (values: Record<string, unknown>) => {
-          scanState = { ...scanState, ...values }
+          pending = { op: "update", values }
           return stateQuery
         },
         insert: (values: Record<string, unknown>) => {
-          scanState = { ...values }
+          pending = { op: "insert", values }
           return stateQuery
         },
-        maybeSingle: async () => ({ data: scanState, error: null }),
+        maybeSingle: async () => {
+          const write = pending
+          const filter = leaseFilter
+          pending = null
+          leaseFilter = null
+          if (!write) return { data: scanState, error: null }
+          if (
+            write.op === "update" &&
+            filter &&
+            !leaseOpen(scanState?.run_started_at, filter)
+          )
+            return { data: null, error: null }
+          scanState =
+            write.op === "insert"
+              ? { ...write.values }
+              : { ...scanState, ...write.values }
+          return { data: { singleton: true }, error: null }
+        },
       }
       const client = {
         from: (table: string) => {
