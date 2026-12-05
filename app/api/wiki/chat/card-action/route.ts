@@ -5,7 +5,6 @@ import { isEditablePage } from "@/lib/milo/find-page"
 import { prepareMiloProposal } from "@/lib/milo/proposed-edit"
 import { getMiloProposal, saveMiloProposal } from "@/lib/milo/proposal-store"
 import { indexMiloPage, miloPagePath } from "@/lib/milo/page-index"
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
 
@@ -19,10 +18,14 @@ export async function POST(request: Request) {
   if (!user)
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-  for (const code of [BETA_1_PERMISSION, "wiki.manage"]) {
-    if (!(await userHasPermissionCode({ supabase, userId: user.id, code }))) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
+  if (
+    !(await userHasPermissionCode({
+      supabase,
+      userId: user.id,
+      code: "wiki.manage",
+    }))
+  ) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
   const parsed = cardActionSchema.safeParse(

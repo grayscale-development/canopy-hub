@@ -230,7 +230,7 @@ describe("Supabase security migration in PostgreSQL", () => {
       ).toEqual([])
     }
   })
-  it("preserves Wiki manager access and viewer draft denial through wrappers", async () => {
+  it("preserves Wiki manager access and viewer draft denial through the October wrapper", async () => {
     const sql =
       "select public.milo_can_access_wiki_node('30000000-0000-4000-8000-000000000002') as allowed"
     expect(await asRole("authenticated", standard, sql)).toEqual([
@@ -285,6 +285,26 @@ describe("Supabase security migration in PostgreSQL", () => {
       "select has_function_privilege('anon','public.future_rpc()','EXECUTE') as anon,has_function_privilege('authenticated','public.future_rpc()','EXECUTE') as authenticated"
     )
     expect(grants.rows).toEqual([{ anon: false, authenticated: false }])
+  })
+})
+
+describe("beta.1 retirement migration", () => {
+  it("removes the beta term from the ten live function bodies and drops the permission", () => {
+    const sql = read("supabase/migrations/202612040006_retire_beta1.sql")
+    const bodies = sql.slice(
+      sql.indexOf("CREATE OR REPLACE"),
+      sql.indexOf("delete from public.permission_requests")
+    )
+    expect(bodies).not.toContain("'beta.1'")
+    expect(bodies).toContain("auth.uid() is not null")
+    expect(bodies).toContain("'wiki.manage'")
+    expect(bodies).toContain("'ai.settings.access'")
+    expect(sql).toContain("delete from public.permissions")
+    expect(sql).toContain("beta1_holders_backup_20261204")
+    expect(sql).toContain("enable row level security")
+    expect(sql).toContain(
+      "revoke all on table app_private.beta1_holders_backup_20261204 from public, anon, authenticated"
+    )
   })
 })
 

@@ -178,11 +178,10 @@ dbDescribe("Milo hybrid visibility parity", { timeout: 120_000 }, () => {
       check((await admin.from("knowledge_chunks").insert(chunks)).error)
       const profiles = [
         [],
-        ["beta.1"],
-        ["beta.1", "wiki.manage"],
+        ["wiki.manage"],
         ["settings.access"],
         ["settings.access", "permissions.access"],
-        ["settings.access", "ai.settings.access", "beta.1"],
+        ["settings.access", "ai.settings.access"],
         ["settings.access", "advanced-settings.access"],
       ]
       for (const [index, codes] of profiles.entries()) {

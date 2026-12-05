@@ -25,7 +25,6 @@ import { SidebarInset, SidebarTrigger } from "@/components/ui/sidebar"
 import {
   ADVANCED_SETTINGS_ACCESS_PERMISSION,
   AI_SETTINGS_ACCESS_PERMISSION,
-  BETA_1_PERMISSION,
   DATA_SYNC_RUN_PERMISSION,
   FEEDBACK_MANAGE_PERMISSION,
   PERMISSIONS_ACCESS_PERMISSION,
@@ -128,7 +127,6 @@ export default async function SettingsSubPage({
     settings,
     permissionsAccess,
     aiAccess,
-    beta,
     advanced,
     canRunDataSyncs,
     canManageWiki,
@@ -137,7 +135,6 @@ export default async function SettingsSubPage({
     has(SETTINGS_ACCESS_PERMISSION),
     has(PERMISSIONS_ACCESS_PERMISSION),
     has(AI_SETTINGS_ACCESS_PERMISSION),
-    has(BETA_1_PERMISSION),
     has(ADVANCED_SETTINGS_ACCESS_PERMISSION),
     has(DATA_SYNC_RUN_PERMISSION),
     has(WIKI_MANAGE_PERMISSION),
@@ -148,16 +145,16 @@ export default async function SettingsSubPage({
   const access: Record<PageKey, boolean> = {
     permissions: permissionsAccess,
     requests: permissionsAccess,
-    milo: aiAccess && beta,
+    milo: aiAccess,
     feedback: canManageFeedback,
     alerts: advanced,
     "data-sync": advanced,
   }
   const canOpen = access[page.key]
-  const missingPermission =
-    page.key === "milo" && !beta
-      ? { code: BETA_1_PERMISSION, name: "Beta 1" }
-      : { code: page.permissionCode, name: page.permissionName }
+  const missingPermission = {
+    code: page.permissionCode,
+    name: page.permissionName,
+  }
   let permissions: Permission[] = []
   let permissionUsers: PermissionUser[] = []
   let directoryUsers: PermissionDirectoryUser[] = []

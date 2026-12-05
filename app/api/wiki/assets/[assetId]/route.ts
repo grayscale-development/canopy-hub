@@ -1,7 +1,6 @@
 import { buildNumericWikiPath } from "@/lib/wiki-paths"
 import { NextResponse, type NextRequest } from "next/server"
 
-import { BETA_1_PERMISSION } from "@/lib/permission-codes"
 import { userHasPermissionCode } from "@/lib/permissions"
 import { createSupabaseAdminClient } from "@/lib/supabase/admin"
 import { createSupabaseServerClient } from "@/lib/supabase/server"
@@ -33,16 +32,6 @@ export async function GET(
 
   if (!user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  }
-
-  const canAccessBeta1 = await userHasPermissionCode({
-    supabase,
-    userId: user.id,
-    code: BETA_1_PERMISSION,
-  })
-
-  if (!canAccessBeta1) {
-    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
   const { data: asset, error } = await supabase
@@ -88,20 +77,13 @@ export async function PATCH(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 
-  if (!canAccessBeta1 || !canManageWiki) {
+  if (!canManageWiki) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
@@ -183,20 +165,13 @@ export async function POST(
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   }
 
-  const [canAccessBeta1, canManageWiki] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: BETA_1_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: user.id,
-      code: WIKI_MANAGE_PERMISSION,
-    }),
-  ])
+  const canManageWiki = await userHasPermissionCode({
+    supabase,
+    userId: user.id,
+    code: WIKI_MANAGE_PERMISSION,
+  })
 
-  if (!canAccessBeta1 || !canManageWiki) {
+  if (!canManageWiki) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
 
