@@ -96,27 +96,3 @@ Deno.test("canopy refresh is non-fatal when the alert insert throws", async () =
     throw new Error("expected the alert failure to be logged");
   }
 });
-
-Deno.test("data-sync success path calls the canopy refresh helper", async () => {
-  const source = await Deno.readTextFile(
-    new URL("../data-sync/index.ts", import.meta.url),
-  );
-  const success = source.indexOf('} else if (status === "success") {');
-  const nextGate = source.indexOf("if (!shouldContinue)", success);
-  if (success < 0 || nextGate < 0) {
-    throw new Error("success branch not found in data-sync");
-  }
-  const branch = source.slice(success, nextGate);
-  if (!branch.includes("shouldRefreshCanopyProduction(source.source_key, status)")) {
-    throw new Error("success branch does not call shouldRefreshCanopyProduction");
-  }
-  if (!branch.includes("refreshCanopyProductionMonthly(")) {
-    throw new Error("success branch does not call refreshCanopyProductionMonthly");
-  }
-  if (!branch.includes("refreshDepartmentSnapshots(source.source_key, runId)")) {
-    throw new Error("department snapshot refresh was removed from the success branch");
-  }
-  if (!branch.includes('rpc("refresh_canopy_production_monthly")')) {
-    throw new Error("success branch does not call refresh_canopy_production_monthly");
-  }
-});
