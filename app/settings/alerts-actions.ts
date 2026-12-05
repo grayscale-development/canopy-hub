@@ -68,6 +68,12 @@ export async function runWikiAlertsAction(): Promise<AlertsRunResult> {
     try {
       const result = await scanWikiAlerts(admin, { full: true })
       revalidatePath("/settings/alerts")
+      if (result.skipped && result.reason === "in_progress")
+        return {
+          ok: false,
+          message:
+            "An alerts check is already running. Please try again later.",
+        }
       return {
         ok: true,
         pages: result.skipped ? 0 : result.pages,
@@ -76,7 +82,8 @@ export async function runWikiAlertsAction(): Promise<AlertsRunResult> {
         durationMs: Date.now() - start,
         partial:
           result.stateSaved === false ||
-          (!result.skipped && result.partial === true),
+          (!result.skipped &&
+            (result.partial === true || result.resume === true)),
         unchanged: result.skipped,
       }
     } finally {

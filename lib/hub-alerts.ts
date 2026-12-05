@@ -9,15 +9,28 @@ export type HubAlertKind =
   | "refresh_failed"
   | "sync_failed"
   | "sync_missed_cutoff"
+  | "alerts_scan_failed"
 
-export async function recordHubAlert(input: {
-  kind: HubAlertKind
-  message: string
-  sourceKey?: string | null
-  department?: string | null
-  runId?: string | null
-  durationMs?: number | null
-}): Promise<void> {
+type HubAlertWriter = {
+  schema: (name: "data") => {
+    rpc: (
+      fn: "insert_hub_alert",
+      args: Record<string, unknown>
+    ) => PromiseLike<{ error: { message?: string } | null }>
+  }
+}
+
+export async function recordHubAlert(
+  input: {
+    kind: HubAlertKind
+    message: string
+    sourceKey?: string | null
+    department?: string | null
+    runId?: string | null
+    durationMs?: number | null
+  },
+  supabase?: HubAlertWriter
+): Promise<void> {
   const payload = {
     message: "[hub-alert]",
     kind: input.kind,
@@ -28,7 +41,8 @@ export async function recordHubAlert(input: {
   }
   console.error(JSON.stringify(payload))
   try {
-    const { error } = await createSupabaseAdminClient()
+    const client = supabase ?? createSupabaseAdminClient()
+    const { error } = await client
       .schema("data")
       .rpc("insert_hub_alert", {
         p_kind: input.kind,
@@ -43,7 +57,7 @@ export async function recordHubAlert(input: {
       console.error(
         JSON.stringify({
           message: "hub alert insert failed",
-          error: error.message,
+          error: error.message ?? "unknown",
           kind: input.kind,
         })
       )
