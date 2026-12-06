@@ -12,18 +12,20 @@ import {
   useCreateBlockNote,
 } from "@blocknote/react"
 import { BlockNoteView } from "@blocknote/shadcn"
-import { SaveIcon, TagsIcon } from "lucide-react"
+import { TagsIcon } from "lucide-react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { useTheme } from "next-themes"
 import { toast } from "sonner"
 
 import {
-  saveWikiPageAction,
   updateWikiNodeTagsAction,
   type WikiActionResult,
 } from "@/app/wiki/actions"
 import { Button } from "@/components/ui/button"
+import { WikiAutosaveStatus } from "@/components/wiki/wiki-autosave-status"
+import { useWikiAutosave } from "@/components/wiki/use-wiki-autosave"
+import { wikiEditorSessionId } from "@/lib/wiki-autosave"
 import {
   Dialog,
   DialogContent,
@@ -41,6 +43,7 @@ import { WikiTagPill } from "@/components/wiki/wiki-tag-pill"
 import { WikiTagPicker, toScopedTag } from "@/components/wiki/wiki-tag-picker"
 import {
   wikiTagDirectoryUrl,
+  blockNoteToPlainText,
   type WikiNodeRow,
   type WikiRevisionRow,
   type WikiScopedTag,
@@ -58,27 +61,10 @@ const EMPTY_CONTENT = [
     content: "",
   },
 ]
-function normalizeInitialBlocks(value: unknown) {
+function normalizeInitialBlocks(value: unknown): Block[] {
   return Array.isArray(value) && value.length
     ? (value as Block[])
-    : EMPTY_CONTENT
-}
-
-export function wikiBlocksPlainText(value: unknown): string {
-  if (typeof value === "string") {
-    return value
-  }
-  if (Array.isArray(value)) {
-    return value.map(wikiBlocksPlainText).join("")
-  }
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>
-    if (typeof record.text === "string") {
-      return record.text
-    }
-    return `${wikiBlocksPlainText(record.content)}${wikiBlocksPlainText(record.children)}`
-  }
-  return ""
+    : (EMPTY_CONTENT as unknown as Block[])
 }
 
 export function WikiEditor({
@@ -168,12 +154,7 @@ function WikiEditorMounted({
   const { canEditWiki } = useWikiEditMode()
   const canEditPage = canManage && canEditWiki
   const [pending, startTransition] = React.useTransition()
-  const saveInFlight = React.useRef(false)
   const [state, setState] = React.useState<WikiActionResult | null>(null)
-  const [isDirty, setIsDirty] = React.useState(false)
-  const [blocks, setBlocks] = React.useState<unknown>(
-    normalizeInitialBlocks(revision?.blocks)
-  )
   const [tagDialogOpen, setTagDialogOpen] = React.useState(false)
   const [selectedTags, setSelectedTags] = React.useState<WikiScopedTag[]>([])
   const tagInputRef = React.useRef<HTMLInputElement>(null)
@@ -204,7 +185,26 @@ function WikiEditorMounted({
     return uploadPayload
   }
 
-  const changeBaseline = React.useRef<string | null>(null)
+  const applyingServer = React.useRef(false)
+  const editSession = React.useMemo(
+    () => ({
+      // Stable for this page while Editor Mode stays on. A new tab has its own id.
+      // Turning Editor Mode off deletes it, so the next visit starts a revision.
+      id: wikiEditorSessionId(node.id, canEditPage),
+    }),
+    [canEditPage, node.id]
+  )
+  const autosave = useWikiAutosave({
+    enabled: canEditPage,
+    nodeId: node.id,
+    initialVersion: node.content_version ?? 0,
+    editorSessionId: editSession.id,
+  })
+  const serverToken = `${revision?.id ?? "none"}:${node.content_version ?? 0}`
+  const appliedServerToken = React.useRef(serverToken)
+  const [loadRequest, setLoadRequest] = React.useState(0)
+  const appliedLoadRequest = React.useRef(0)
+
   const editor = useCreateBlockNote({
     initialContent: normalizeInitialBlocks(revision?.blocks),
     uploadFile: canManage
@@ -216,6 +216,46 @@ function WikiEditorMounted({
       : undefined,
     resolveFileUrl: async (url) => url,
   })
+
+  const adoptBaseline = autosave.adoptBaseline
+  React.useLayoutEffect(() => {
+    // Snapshot the document before the user can edit. A later formatting or
+    // image change is a real edit, even when the plain text is unchanged.
+    adoptBaseline(editor.document)
+  }, [adoptBaseline, editor])
+
+  React.useEffect(() => {
+    const serverVersion = node.content_version ?? 0
+    const snap = autosave.snapshot
+    const changed = serverToken !== appliedServerToken.current
+    const requested = loadRequest !== appliedLoadRequest.current
+    if (!requested && !changed) return
+    const echo = serverVersion === snap.contentVersion
+    // Our own save refreshes the server payload. Do not remount or replace
+    // blocks while the user is still typing, and do not treat that echo as
+    // someone else's edit. Load latest is an explicit request to replace.
+    if (!requested && (snap.shouldWarn || echo)) {
+      if (echo) appliedServerToken.current = serverToken
+      return
+    }
+    const blocks = normalizeInitialBlocks(revision?.blocks)
+    appliedServerToken.current = serverToken
+    appliedLoadRequest.current = loadRequest
+    applyingServer.current = true
+    try {
+      editor.replaceBlocks(editor.document, blocks)
+    } finally {
+      applyingServer.current = false
+    }
+    autosave.acceptServer(serverVersion, editor.document)
+  }, [
+    autosave,
+    editor,
+    loadRequest,
+    node.content_version,
+    revision,
+    serverToken,
+  ])
 
   React.useEffect(() => {
     if (!surface) return
@@ -261,52 +301,6 @@ function WikiEditorMounted({
       window.removeEventListener("hashchange", hashChange)
     }
   }, [surface, canEditPage, editor])
-
-  React.useEffect(() => {
-    if (!isDirty) return
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault()
-      event.returnValue = ""
-    }
-    window.addEventListener("beforeunload", warn)
-    return () => window.removeEventListener("beforeunload", warn)
-  }, [isDirty])
-
-  function save() {
-    if (saveInFlight.current) {
-      return
-    }
-
-    saveInFlight.current = true
-    const formData = new FormData()
-    setState(null)
-    formData.set("node_id", node.id)
-    const savedBlocks = JSON.stringify(blocks)
-    formData.set("blocks", savedBlocks)
-
-    startTransition(async () => {
-      try {
-        const result = await saveWikiPageAction(formData)
-        setState(result)
-        if (result.ok) {
-          changeBaseline.current = savedBlocks
-          const changedDuringSave =
-            JSON.stringify(editor.document) !== savedBlocks
-          setIsDirty(changedDuringSave)
-          toast.success("Saved")
-          if (!changedDuringSave) router.refresh()
-        }
-      } catch {
-        setState({
-          ok: false,
-          message:
-            "Save failed, but your changes are still in the editor. Please try again.",
-        })
-      } finally {
-        saveInFlight.current = false
-      }
-    })
-  }
 
   function saveTags(formData: FormData) {
     setState(null)
@@ -372,33 +366,23 @@ function WikiEditorMounted({
       <div
         ref={setSurface}
         className="wiki-blocknote-surface relative min-w-0 p-0"
+        onBlur={(event) => {
+          if (!canEditPage) return
+          const next = event.relatedTarget
+          if (next instanceof Node && event.currentTarget.contains(next)) return
+          void autosave.flush()
+        }}
       >
         <BlockNoteView
           editor={editor}
           theme={resolvedTheme === "dark" ? "dark" : "light"}
           editable={canEditPage}
           onChange={() => {
-            const next = JSON.stringify(editor.document)
-            setBlocks(editor.document)
-            if (changeBaseline.current === null) {
-              const initialText = wikiBlocksPlainText(
-                normalizeInitialBlocks(revision?.blocks)
-              )
-              const nextText = wikiBlocksPlainText(editor.document)
-              if (nextText === initialText) {
-                // First event is editor initialization / ID normalization.
-                changeBaseline.current = next
-                return
-              }
-              // First event already has user content (e.g. paste on a new
-              // page when BlockNote did not emit a mount change).
-              changeBaseline.current = JSON.stringify(
-                normalizeInitialBlocks(revision?.blocks)
-              )
-              setIsDirty(true)
+            if (applyingServer.current) {
+              autosave.adoptBaseline(editor.document)
               return
             }
-            setIsDirty(next !== changeBaseline.current)
+            autosave.noteChange(editor.document)
           }}
           className="w-full min-w-0"
           slashMenu={false}
@@ -452,22 +436,18 @@ function WikiEditorMounted({
           </p>
         )}
       </div>
-      {canEditPage && isDirty ? (
-        <div
-          data-milo-avoid="bottom-right"
-          className="fixed right-6 bottom-6 z-40 flex items-center gap-3 rounded-lg bg-background p-2 shadow-xl"
-        >
-          <span className="text-sm text-muted-foreground">Unsaved changes</span>
-          <Button
-            type="button"
-            className="h-12 px-6 text-base"
-            disabled={pending}
-            onClick={save}
-          >
-            <SaveIcon />
-            {pending ? "Saving..." : "Save Changes"}
-          </Button>
-        </div>
+      {canEditPage ? (
+        <WikiAutosaveStatus
+          phase={autosave.snapshot.phase}
+          savedRecently={autosave.snapshot.savedRecently}
+          message={autosave.snapshot.message}
+          getPlainText={() => blockNoteToPlainText(editor.document)}
+          onRetry={() => void autosave.flush()}
+          onLoadLatest={() => {
+            setLoadRequest((current) => current + 1)
+            router.refresh()
+          }}
+        />
       ) : null}
       {state && !state.ok ? (
         <p className="mt-2 text-sm text-destructive">{state.message}</p>

@@ -180,7 +180,9 @@ async function completeWikiVideoImport({
 
   const { data: node, error: nodeError } = await supabase
     .from("wiki_nodes")
-    .select("id,parent_id,type,status,created_by,current_revision_id")
+    .select(
+      "id,parent_id,type,status,created_by,current_revision_id,content_version"
+    )
     .eq("id", nodeId)
     .eq("type", "page")
     .maybeSingle()
@@ -306,6 +308,9 @@ async function completeWikiVideoImport({
         userId,
         targetPageId: nodeId,
         baseRevisionId: node.current_revision_id,
+        baseContentVersion: Number(
+          (node as { content_version?: number | null }).content_version ?? 0
+        ),
         mode,
         sourcePageId: null,
         sourceRevisionId: null,
@@ -570,6 +575,7 @@ export async function POST(request: Request) {
       ? sourcePageIdValue.trim()
       : null
   let sourcePageTitle = ""
+  let sourceContentVersion: number | null = null
   let sourceRevisionId: string | null = null
 
   if (targetPageId && modeValue !== "update" && modeValue !== "replace") {
@@ -597,7 +603,7 @@ export async function POST(request: Request) {
     const { data, error } = await supabase
       .from("wiki_nodes")
       .select(
-        "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,created_by,updated_by,created_at,updated_at"
+        "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,content_version,created_by,updated_by,created_at,updated_at"
       )
       .eq("id", targetPageId)
       .eq("type", "page")
@@ -639,7 +645,7 @@ export async function POST(request: Request) {
     }
     const { data: sourcePage, error: sourceError } = await supabase
       .from("wiki_nodes")
-      .select("id,type,title,status,current_revision_id")
+      .select("id,type,title,status,current_revision_id,content_version")
       .eq("id", sourcePageId)
       .eq("type", "page")
       .maybeSingle()
@@ -655,6 +661,9 @@ export async function POST(request: Request) {
     sourcePageTitle =
       typeof sourcePage.title === "string" ? sourcePage.title : ""
     sourceRevisionId = sourcePage.current_revision_id
+    sourceContentVersion = Number(
+      (sourcePage as { content_version?: number | null }).content_version ?? 0
+    )
     const { data: sourceRevision, error: sourceRevisionError } = await supabase
       .from("wiki_page_revisions")
       .select("plain_text")
@@ -714,7 +723,11 @@ export async function POST(request: Request) {
         { status: 400 }
       )
     }
-    if (reviewedClaim.sourceRevisionId !== sourceRevisionId) {
+    if (
+      reviewedClaim.sourceRevisionId !== sourceRevisionId ||
+      (typeof reviewedClaim.sourceContentVersion === "number" &&
+        reviewedClaim.sourceContentVersion !== sourceContentVersion)
+    ) {
       return NextResponse.json(
         {
           error:
@@ -724,7 +737,9 @@ export async function POST(request: Request) {
       )
     }
     if (
-      (targetPage.current_revision_id ?? null) !== reviewedClaim.baseRevisionId
+      (targetPage.current_revision_id ?? null) !== reviewedClaim.baseRevisionId ||
+      (typeof reviewedClaim.baseContentVersion === "number" &&
+        reviewedClaim.baseContentVersion !== (targetPage.content_version ?? 0))
     ) {
       return NextResponse.json(
         {
@@ -1331,9 +1346,11 @@ export async function POST(request: Request) {
           userId: user.id,
           targetPageId: targetPage.id,
           baseRevisionId: targetPage.current_revision_id,
+          baseContentVersion: targetPage.content_version ?? 0,
           mode,
           sourcePageId,
           sourceRevisionId,
+          sourceContentVersion,
           reviewedFile: file ? await createReviewedFileClaim(file) : null,
           blocks: content.blocks,
         },

@@ -3,7 +3,10 @@ import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/wiki/1" }))
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/wiki/1",
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), refresh: vi.fn() }),
+}))
 vi.mock("@/components/wiki/wiki-repository-sidebar", () => ({
   WikiRepositorySidebar: () => (
     <a href="#wiki" onClick={(event) => event.preventDefault()}>

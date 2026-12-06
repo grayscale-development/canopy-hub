@@ -55,9 +55,10 @@ test("pasting a list followed by a heading leaves the editor responsive", async 
     const heading = editor.getByRole("heading", { name: "Paste heading" })
     await expect(heading).toBeVisible()
     await expect(heading).not.toHaveAttribute("id", "paste-heading")
-    await expect(
-      page.getByRole("button", { name: "Save Changes" })
-    ).toBeEnabled()
+    await expect(page.getByRole("button", { name: "Save Changes" })).toHaveCount(0)
+    await expect(page.getByTestId("wiki-autosave-status")).toContainText(
+      /Saving|Saved/
+    )
 
     const main = page.locator(PAGE_CONTENT).last()
     await main.evaluate((element) => {

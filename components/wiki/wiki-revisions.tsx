@@ -182,6 +182,7 @@ export function WikiRevisionSelector({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            id="wiki-version-history"
             title="See earlier versions"
             className="text-center text-xs text-muted-foreground/70 underline decoration-dotted underline-offset-4 hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
           >
@@ -202,7 +203,7 @@ export function WikiRevisionSelector({
                   void load(r.id)
                 }}
               >
-                <span>{localDate(r.created_at)}</span>
+                <span>{localDate(r.updated_at ?? r.created_at)}</span>
                 <span className="text-xs text-muted-foreground">
                   Saved by {r.author}
                   {r.change_note
