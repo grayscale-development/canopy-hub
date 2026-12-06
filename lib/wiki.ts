@@ -49,6 +49,9 @@ export interface WikiNodeRow {
   tags?: string[]
   import_content_hash?: string | null
   current_revision_id: string | null
+  content_version?: number
+  indexed_content_version?: number | null
+  knowledge_indexed_at?: string | null
   created_by: string | null
   updated_by: string | null
   created_at: string
@@ -445,7 +448,7 @@ export async function fetchWikiNodes(supabase: SupabaseWikiClient) {
   const { data, error } = await supabase
     .from("wiki_nodes")
     .select(
-      "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,created_by,updated_by,created_at,updated_at"
+      "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,content_version,indexed_content_version,knowledge_indexed_at,created_by,updated_by,created_at,updated_at"
     )
     .or("type.eq.folder,status.neq.archived")
     .order("sort_order", { ascending: true })
@@ -466,7 +469,7 @@ export async function fetchArchivedWikiNodes(supabase: SupabaseWikiClient) {
   const { data, error } = await supabase
     .from("wiki_nodes")
     .select(
-      "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,created_by,updated_by,created_at,updated_at"
+      "id,short_id,parent_id,type,slug,title,status,sort_order,tags,import_content_hash,current_revision_id,content_version,indexed_content_version,knowledge_indexed_at,created_by,updated_by,created_at,updated_at"
     )
     .eq("status", "archived")
     .order("title", { ascending: true })
@@ -768,6 +771,7 @@ export function formatBytes(bytes: number) {
 export interface WikiRevisionMetadata {
   id: string
   created_at: string
+  updated_at?: string | null
   change_note: string | null
   created_by: string | null
   author: string
