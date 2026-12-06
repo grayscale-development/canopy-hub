@@ -45,7 +45,11 @@ export default async function TicketPage({
       .map((member) => [member.user_id, member.display_name])
   )
   return (
-    <div data-milo-clearance className="mx-auto w-full max-w-6xl p-4 md:p-6">
+    <div
+      data-milo-clearance
+      data-help-desk-ticket
+      className="mx-auto w-full max-w-6xl p-4 md:p-6"
+    >
       <Link
         href="/help-desk"
         className="text-sm text-muted-foreground hover:underline"
@@ -119,9 +123,15 @@ export default async function TicketPage({
             action={saveTicket.bind(null, part.id, ticket.id)}
             className="mt-4 space-y-3 text-sm"
           >
-            <label className="block text-muted-foreground">
-              Status
+            <div>
+              <label
+                htmlFor="ticket-status"
+                className="block text-muted-foreground"
+              >
+                Status
+              </label>
               <select
+                id="ticket-status"
                 name="status"
                 defaultValue={part.status}
                 className={`${selectClass} mt-1 text-foreground`}
@@ -134,10 +144,16 @@ export default async function TicketPage({
                   )
                 )}
               </select>
-            </label>
-            <label className="block text-muted-foreground">
-              Priority
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-priority"
+                className="block text-muted-foreground"
+              >
+                Priority
+              </label>
               <select
+                id="ticket-priority"
                 name="priority"
                 defaultValue={part.priority}
                 className={`${selectClass} mt-1 text-foreground`}
@@ -148,10 +164,16 @@ export default async function TicketPage({
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block text-muted-foreground">
-              Assignee
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-assignee"
+                className="block text-muted-foreground"
+              >
+                Assignee
+              </label>
               <select
+                id="ticket-assignee"
                 name="assignee"
                 defaultValue={part.assignee_id ?? ""}
                 className={`${selectClass} mt-1 text-foreground`}
@@ -163,17 +185,23 @@ export default async function TicketPage({
                   </option>
                 ))}
               </select>
-            </label>
-            <label className="block text-muted-foreground">
-              Type
+            </div>
+            <div>
+              <label
+                htmlFor="ticket-type"
+                className="block text-muted-foreground"
+              >
+                Type
+              </label>
               <Input
+                id="ticket-type"
                 name="type"
                 defaultValue={part.type}
                 maxLength={100}
                 required
                 className="mt-1 text-foreground"
               />
-            </label>
+            </div>
             <Button type="submit" size="sm">
               Save ticket
             </Button>

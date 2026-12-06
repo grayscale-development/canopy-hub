@@ -30,8 +30,7 @@ export async function signInHelpDesk(page: Page) {
     .getByLabel("Password")
     .fill(process.env.CANOPY_TEST_PASSWORD ?? "canopy-test-password")
   await page.getByRole("button", { name: "Sign in to Help Desk demo" }).click()
-  await expect(page).toHaveURL(/\/home$/)
-  await page.goto("/help-desk")
+  await expect(page).toHaveURL(/\/help-desk$/)
   await expect(page.getByRole("heading", { name: "Help Desk" })).toBeVisible()
 }
 

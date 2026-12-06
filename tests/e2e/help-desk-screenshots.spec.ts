@@ -23,6 +23,16 @@ test("capture the Help Desk demo", async ({ page, browser, baseURL }) => {
     page.getByRole("button", { name: "Edit", exact: true })
   ).toBeVisible()
   await capture("02-ticket-1001-suggestion")
+  await expect(page.getByRole("button", { name: "Ask Milo" })).toBeVisible()
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(page.getByRole("button", { name: "Ask Milo" })).toBeInViewport()
+    await page.locator("main").evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await capture(`09-ticket-bottom-${width}`)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole("button", { name: "Edit", exact: true }).click()
   await page
     .getByLabel("Reply or note", { exact: true })
@@ -51,6 +61,7 @@ test("capture the Help Desk demo", async ({ page, browser, baseURL }) => {
   await expect(page.getByText(/private benefits question/i)).toHaveCount(0)
   await capture("06-ticket-1003-it")
   await page.getByRole("button", { name: /Switch to Andrew Bird/ }).click()
+  await expect(page.getByText(/Viewing as Andrew Bird/)).toBeVisible()
   await page.goto("/help-desk/1003?dept=hr")
   await expect(page.getByText(/private benefits question/i)).toBeVisible()
   await capture("07-ticket-1003-hr")
@@ -67,8 +78,18 @@ test("capture the Help Desk demo", async ({ page, browser, baseURL }) => {
     await expect(
       mobilePage.getByRole("heading", { name: /Wage garnishment/ })
     ).toBeVisible()
+    await expect(
+      mobilePage.getByRole("button", { name: "Ask Milo" })
+    ).toBeInViewport()
     await mobilePage.screenshot({
       path: "docs/help-desk/screenshots/08-ticket-mobile-390.png",
+      fullPage: true,
+    })
+    await mobilePage.locator("main").evaluate((element) => {
+      element.scrollTop = element.scrollHeight
+    })
+    await mobilePage.screenshot({
+      path: "docs/help-desk/screenshots/09-ticket-bottom-390.png",
       fullPage: true,
     })
   } finally {

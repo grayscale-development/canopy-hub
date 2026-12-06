@@ -83,6 +83,7 @@ export function Conversation({
                 type="button"
                 size="xs"
                 variant="outline"
+                disabled={pending}
                 onClick={() => applySuggestion(false)}
               >
                 Use
@@ -91,6 +92,7 @@ export function Conversation({
                 type="button"
                 size="xs"
                 variant="outline"
+                disabled={pending}
                 onClick={() => applySuggestion(true)}
               >
                 Edit
@@ -121,6 +123,7 @@ export function Conversation({
           name="kind"
           id="reply-kind"
           value={kind}
+          disabled={pending}
           onChange={(event) => {
             setKind(event.target.value)
             if (event.target.value !== "public_reply") setUsingSuggestion(false)
@@ -138,6 +141,7 @@ export function Conversation({
           id="reply-body"
           name="body"
           value={body}
+          disabled={pending}
           onChange={(event) => setBody(event.target.value)}
           required
           maxLength={10000}

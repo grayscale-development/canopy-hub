@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import {
   editAndSendSuggestion,
   resetHelpDesk,
@@ -46,6 +46,10 @@ test("inbox filters retain the other selection and counts match destinations", a
   const teams = page.getByRole("region", { name: "Teams" })
   await expect(page.locator("tbody tr")).toHaveCount(7)
   await views.getByRole("link", { name: /^Pending\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=pending&dept=all/)
+  await expect(
+    views.getByRole("link", { name: /^Pending\s+\d+$/ })
+  ).toHaveAttribute("aria-current", "page")
   await expect(
     page.getByRole("link", { name: /Waiting on carrier confirmation/ })
   ).toBeVisible()
@@ -53,6 +57,7 @@ test("inbox filters retain the other selection and counts match destinations", a
   await expect(page).toHaveURL(/view=pending&dept=finance/)
   await expect(page.locator("tbody tr")).toHaveCount(0)
   await views.getByRole("link", { name: /^All\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=all&dept=finance/)
   await expect(
     page.getByRole("link", { name: /Payoff wire instructions/ })
   ).toBeVisible()
@@ -73,13 +78,25 @@ test("inbox filters retain the other selection and counts match destinations", a
 test("ticket fields persist after reload", async ({ page }) => {
   await signInHelpDesk(page)
   await page.goto("/help-desk/1001")
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true })
+  ).toBeVisible()
   await page.getByLabel("Status", { exact: true }).selectOption("pending")
   await page.getByLabel("Priority", { exact: true }).selectOption("urgent")
   await page.getByLabel("Type", { exact: true }).fill("Garnishment review")
   await page
     .getByLabel("Assignee", { exact: true })
     .selectOption({ label: "Andrew Bird" })
-  await page.getByRole("button", { name: "Save ticket" }).click()
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/help-desk/1001" &&
+        response.request().method() === "POST"
+    ),
+    page.getByRole("button", { name: "Save ticket" }).click(),
+  ])
+  await response.finished()
+  expect(response.ok()).toBeTruthy()
   await page.reload()
   await expect(page.getByLabel("Status", { exact: true })).toHaveValue(
     "pending"
@@ -102,14 +119,22 @@ test("public reply and internal note persist", async ({ page }) => {
     .getByLabel("Reply or note", { exact: true })
     .fill("Public test reply")
   await page.getByRole("button", { name: "Send", exact: true }).click()
-  await expect(page.getByText("Public test reply")).toBeVisible()
+  await expect(
+    page.locator("article").filter({ hasText: "Public test reply" })
+  ).toBeVisible()
   await page.getByLabel("Reply visibility").selectOption("internal_note")
   await page.getByLabel("Reply or note", { exact: true }).fill("HR test note")
   await page.getByRole("button", { name: "Send", exact: true }).click()
-  await expect(page.getByText("HR test note")).toBeVisible()
+  await expect(
+    page.locator("article").filter({ hasText: "HR test note" })
+  ).toBeVisible()
   await page.reload()
-  await expect(page.getByText("Public test reply")).toBeVisible()
-  await expect(page.getByText("HR test note")).toBeVisible()
+  await expect(
+    page.locator("article").filter({ hasText: "Public test reply" })
+  ).toBeVisible()
+  await expect(
+    page.locator("article").filter({ hasText: "HR test note" })
+  ).toBeVisible()
 })
 
 test("an edited suggestion teaches the next similar ticket", async ({
@@ -142,6 +167,36 @@ test("IT sees only its part of a shared ticket", async ({ page }) => {
   await expect(page.getByText(/not found/i).first()).toBeVisible()
 })
 
+async function scrollClearOfMilo(target: Locator) {
+  await expect(target).toBeVisible()
+  await target.evaluate((element) => {
+    const scroller = element.closest("main")
+    if (!scroller) throw new Error("Help Desk scroll container is missing")
+    const offset =
+      element.getBoundingClientRect().bottom -
+      scroller.getBoundingClientRect().bottom +
+      120
+    scroller.scrollBy({ top: offset, behavior: "instant" })
+  })
+}
+
+async function expectClearOf(target: Locator, overlay: Locator) {
+  await expect(target).toBeVisible()
+  await expect(overlay).toBeVisible()
+  await expect(overlay).toBeInViewport()
+  const a = await target.boundingBox()
+  const b = await overlay.boundingBox()
+  expect(a, "target has a bounding box").not.toBeNull()
+  expect(b, "Milo overlay has a bounding box").not.toBeNull()
+  if (!a || !b) return
+  expect(
+    a.x + a.width <= b.x ||
+      b.x + b.width <= a.x ||
+      a.y + a.height <= b.y ||
+      b.y + b.height <= a.y
+  ).toBeTruthy()
+}
+
 test("composer and ticket panel clear Milo and its hint", async ({ page }) => {
   await signInHelpDesk(page)
   await page.goto("/help-desk/1001")
@@ -159,23 +214,12 @@ test("composer and ticket panel clear Milo and its hint", async ({ page }) => {
   await expect(hint).toBeVisible()
   for (const width of [1440, 900, 390]) {
     await page.setViewportSize({ width, height: 900 })
+    await expect(launcher).toBeInViewport()
+    await expect(hint).toBeInViewport()
     for (const target of [composer, panel]) {
-      await target.evaluate((element) =>
-        element.scrollIntoView({ block: "end" })
-      )
-      await page.evaluate(() => window.scrollBy(0, 80))
-      const a = await target.boundingBox()
+      await scrollClearOfMilo(target)
       for (const overlay of [launcher, hint]) {
-        await expect(overlay).toBeVisible()
-        const b = await overlay.boundingBox()
-        expect(
-          a &&
-            b &&
-            (a.x + a.width <= b.x ||
-              b.x + b.width <= a.x ||
-              a.y + a.height <= b.y ||
-              b.y + b.height <= a.y)
-        ).toBeTruthy()
+        await expectClearOf(target, overlay)
       }
     }
   }
@@ -206,20 +250,8 @@ test("mobile composer and ticket panel clear the Milo launcher", async ({
       }),
     ]
     for (const target of targets) {
-      await target.evaluate((element) =>
-        element.scrollIntoView({ block: "end" })
-      )
-      await page.evaluate(() => window.scrollBy(0, 80))
-      const a = await target.boundingBox()
-      const b = await launcher.boundingBox()
-      expect(
-        a &&
-          b &&
-          (a.x + a.width <= b.x ||
-            b.x + b.width <= a.x ||
-            a.y + a.height <= b.y ||
-            b.y + b.height <= a.y)
-      ).toBeTruthy()
+      await scrollClearOfMilo(target)
+      await expectClearOf(target, launcher)
     }
   } finally {
     await context.close()

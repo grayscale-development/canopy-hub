@@ -43,7 +43,7 @@ export function StagingPasswordSignIn({
       return
     }
 
-    window.location.assign("/home")
+    window.location.assign(local ? "/help-desk" : "/home")
   }
 
   return (

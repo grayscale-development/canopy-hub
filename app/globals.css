@@ -132,6 +132,13 @@ body[data-milo-launcher] [data-milo-clearance] {
   padding-bottom: max(var(--milo-launcher-clearance), 1.5rem);
 }
 
+body[data-milo-launcher] [data-milo-clearance][data-help-desk-ticket] {
+  padding-bottom: calc(
+    max(var(--milo-launcher-clearance, 72px), 6rem) +
+      env(safe-area-inset-bottom, 0px)
+  );
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
