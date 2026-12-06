@@ -1,6 +1,6 @@
 # Local measurements
 
-Measured 2026-12-06 ~10:20 AM MST on Windows DESKTOP-1C0UTPK, `next dev` (Turbopack, not a production build), local Supabase in Docker, fake chat provider, commit after d6f7658. Use the fake provider and a local app. Each page sample is browser Navigation Timing `responseStart - startTime`; suggestion latency runs from ticket navigation until the suggestion's Edit button is visible, so it includes navigation, hydration, the action, and persistence. These are local observations, not production benchmarks.
+Measured 2026-12-06 ~10:05 AM MST on Windows DESKTOP-1C0UTPK, `next dev` (Turbopack, not a production build), local Supabase in Docker, fake chat provider, commit after d6f7658. Use the fake provider and a local app. Each page sample is browser Navigation Timing `responseStart - startTime`; suggestion latency runs from ticket navigation until the suggestion's Edit button is visible, so it includes navigation, hydration, the action, and persistence. These are local observations, not production benchmarks.
 
 | Metric                               | Samples |     p50 |     p95 |
 | ------------------------------------ | ------: | ------: | ------: |
