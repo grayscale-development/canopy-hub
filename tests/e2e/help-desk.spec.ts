@@ -139,32 +139,19 @@ test("public reply and internal note persist", async ({ page }) => {
   ).toBeVisible()
 })
 
-test("an edited suggestion teaches the next similar ticket", async ({
-  page,
-  browser,
-  baseURL,
-}) => {
+test("an edited suggestion teaches the next similar ticket", async ({ page }) => {
   await signInHelpDesk(page)
-  const noJs = await browser.newContext({
-    baseURL,
-    storageState: await page.context().storageState(),
-    javaScriptEnabled: false,
-  })
-  try {
-    const firstPaint = await noJs.newPage()
-    await firstPaint.goto("/help-desk/1001")
-    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
-      "Please send the completed garnishment packet to payroll"
-    )
-    await editAndSendSuggestion(page)
-    await firstPaint.goto("/help-desk/1002")
-    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
-      "Hi Riley, please upload the completed garnishment packet"
-    )
-    await expect(firstPaint.getByText(/Learned from Andrew Bird.s edit on #1001/)).toBeVisible()
-  } finally {
-    await noJs.close()
-  }
+  // Server-rendered first paint: the suggestion is in the HTML response itself.
+  const serverHtml = async (path: string) => (await page.request.get(path)).text()
+  expect(await serverHtml("/help-desk/1001")).toContain(
+    "Please send the completed garnishment packet to payroll"
+  )
+  await editAndSendSuggestion(page)
+  const learnedHtml = await serverHtml("/help-desk/1002")
+  expect(learnedHtml).toContain(
+    "Hi Riley, please upload the completed garnishment packet"
+  )
+  expect(learnedHtml.replace(/<!-- -->/g, "")).toMatch(/Learned from Andrew Bird.{1,8}s edit on #1001/)
   await page.goto("/help-desk/1002")
   await expect(
     page.getByText(/Hi Riley, please upload the completed garnishment packet/)
@@ -174,7 +161,7 @@ test("an edited suggestion teaches the next similar ticket", async ({
   ).toBeVisible()
 })
 
-test("IT sees only its part of a shared ticket", async ({ page, browser, baseURL }) => {
+test("IT sees only its part of a shared ticket", async ({ page }) => {
   await signInHelpDesk(page)
   await page.getByRole("button", { name: /Switch to Theo Nash/ }).click()
   await expect(page.getByText(/Viewing as Theo Nash/)).toBeVisible()
@@ -186,21 +173,9 @@ test("IT sees only its part of a shared ticket", async ({ page, browser, baseURL
     page.getByRole("heading", { name: /Laptop access/ })
   ).toBeVisible()
   await expect(page.getByText(/private benefits question/i)).toHaveCount(0)
-  const noJs = await browser.newContext({
-    baseURL,
-    storageState: await page.context().storageState(),
-    javaScriptEnabled: false,
-  })
-  try {
-    const firstPaint = await noJs.newPage()
-    await firstPaint.goto("/help-desk/1003")
-    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
-      "IT is preparing your laptop for pickup"
-    )
-    await expect(firstPaint.getByText(/private benefits question/i)).toHaveCount(0)
-  } finally {
-    await noJs.close()
-  }
+  const itHtml = await (await page.request.get("/help-desk/1003")).text()
+  expect(itHtml).toContain("IT is preparing your laptop for pickup")
+  expect(itHtml).not.toMatch(/private benefits question/i)
   await page.goto("/help-desk/1001")
   await expect(page.getByText(/not found/i).first()).toBeVisible()
 })

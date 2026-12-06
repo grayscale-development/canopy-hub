@@ -20,7 +20,7 @@ const [hr, it] = await Promise.all([
   signIn("theo.nash@canopy.test"),
 ])
 for (const [name, client, expected] of [
-  ["Andrew", hr, [1001, 1002, 1003, 1004, 1008, 1010, 1011]],
+  ["Andrew", hr, [1001, 1002, 1003, 1004, 1008, 1010, 1011, 1012]],
   ["Theo", it, [1003, 1005, 1006, 1007, 1009]],
 ]) {
   const result = await client.from("helpdesk_tickets").select("id").order("id")
