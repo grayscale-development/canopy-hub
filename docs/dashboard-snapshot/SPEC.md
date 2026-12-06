@@ -297,7 +297,7 @@ Each part can go back without the others.
 3. **Snapshot table.** `drop view data.department_dashboard_snapshots; drop table raw.department_dashboard_snapshots;` after the page no longer reads it. Drop the refresh functions first.
 4. **Events function and processing index.** Drop `data.get_department_dashboard_events`. `drop index raw.idx_raw_processing_events_event_date_cover;` The underwriting covering index stays; it is older.
 5. **Hash.** Redeploy the previous `data-sync` bundle. Hashes change again on the next sync (another full update). No key format change, so no truncate.
-6. **Ingest log.** Redeploy the previous function to restore per-row unchanged logs and payloads. `drop procedure raw.prune_row_ingest_log;` and restore the previous retention cron command from `202610300001`. The `created_at` index stays.
+6. **Ingest log.** Redeploy the previous function to restore per-row unchanged logs and payloads. `drop procedure raw.prune_row_ingest_log;` and restore the previous retention cron command from `202610300001`. The `created_at` index stays. If the prune is dropped, re-enable the retention policy so `row_ingest_log` still has a cleanup owner: `update raw.retention_policies set is_enabled = true where policy_key = 'row_ingest_log_90d';` See [Row ingest log cleanup owner](../row-ingest-log-single-owner/SPEC.md).
 7. **Alerts.** `drop table public.hub_alerts;` Drop the cutoff function. Settings card reads an empty list once the table is gone, so revert the card in the same release.
 8. **Autovacuum and one-time cleanup.** Not applied by this branch. Resetting reloptions later is `alter table … reset (autovacuum_vacuum_scale_factor, …)`. A cleanup that has already deleted rows cannot be restored from the log.
 

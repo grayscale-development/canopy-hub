@@ -669,6 +669,99 @@ describe("department dashboard snapshots", () => {
     }
   })
 
+  it("leaves ingest-log cleanup to the prune using the disabled policy interval", async () => {
+    await db.exec(`
+      create table raw.retention_cleanup_runs (
+        id uuid primary key default gen_random_uuid(),
+        dry_run boolean not null default false,
+        status text not null,
+        completed_at timestamptz,
+        deleted_total integer not null default 0,
+        details jsonb not null default '[]'::jsonb,
+        error_message text
+      );
+      update raw.retention_policies set retention_interval = interval '10 days'
+      where policy_key = 'row_ingest_log_90d';
+      insert into raw.row_ingest_log (external_row_key, action, created_at) values
+        ('single-owner-old', 'inserted', now() - interval '12 days'),
+        ('single-owner-new', 'inserted', now() - interval '8 days');
+    `)
+
+    const retentionMigration = readMigration(
+      "202610300001_row_ingest_log_retention_cleanup.sql"
+    )
+    const start = retentionMigration.indexOf(
+      "create or replace function raw.run_retention_cleanup("
+    )
+    const end = retentionMigration.indexOf("$retention$;", start)
+    if (start < 0 || end < 0) throw new Error("retention function not found")
+    await db.exec(retentionMigration.slice(start, end + "$retention$;".length))
+
+    const policies = () =>
+      db.query<{ policy_key: string; is_enabled: boolean; row: unknown }>(`
+        select policy_key, is_enabled, to_jsonb(p) as row
+        from raw.retention_policies p order by policy_key
+      `)
+    const before = (await policies()).rows
+    const otherPolicies = before.filter(
+      (policy) => policy.policy_key !== "row_ingest_log_90d"
+    )
+    expect(otherPolicies.length).toBeGreaterThan(0)
+    expect(otherPolicies.every((policy) => policy.is_enabled)).toBe(true)
+
+    const migration = readMigration(
+      "202612060001_row_ingest_log_single_owner.sql"
+    )
+    await db.exec(migration)
+    const once = (await policies()).rows
+    expect(
+      once.filter((policy) => policy.policy_key !== "row_ingest_log_90d")
+    ).toEqual(otherPolicies)
+    expect(
+      once.find((policy) => policy.policy_key === "row_ingest_log_90d")
+    ).toMatchObject({ is_enabled: false })
+    await db.exec(migration)
+    expect((await policies()).rows).toEqual(once)
+
+    const cleanup = await db.query<{ policy_key: string }>(
+      "select policy_key from raw.run_retention_cleanup(false, null, 2000000)"
+    )
+    expect(cleanup.rows.map((row) => row.policy_key).sort()).toEqual(
+      otherPolicies.map((policy) => policy.policy_key).sort()
+    )
+    const runs = await db.query<{
+      status: string
+      details: Array<{ policy_key: string }>
+    }>("select status, details from raw.retention_cleanup_runs")
+    expect(runs.rows[0]?.status).toBe("success")
+    expect(
+      runs.rows[0]?.details.map((detail) => detail.policy_key).sort()
+    ).toEqual(otherPolicies.map((policy) => policy.policy_key).sort())
+    const logRows = () =>
+      db.query<{ external_row_key: string }>(`
+        select external_row_key from raw.row_ingest_log
+        where external_row_key like 'single-owner-%' order by external_row_key
+      `)
+    expect((await logRows()).rows.map((row) => row.external_row_key)).toEqual([
+      "single-owner-new",
+      "single-owner-old",
+    ])
+
+    const pruned = await db.query<{ n: number }>(
+      "select raw.prune_row_ingest_log_batch(2000) as n"
+    )
+    expect(pruned.rows[0]?.n).toBe(1)
+    expect((await logRows()).rows.map((row) => row.external_row_key)).toEqual([
+      "single-owner-new",
+    ])
+
+    await db.exec(`
+      delete from raw.row_ingest_log where external_row_key = 'single-owner-new';
+      update raw.retention_policies set is_enabled = true, retention_interval = interval '14 days'
+      where policy_key = 'row_ingest_log_90d';
+    `)
+  })
+
   it("prunes old ingest rows in batches and loads hashes by primary key", async () => {
     await db.exec(`
       insert into raw.row_ingest_log (external_row_key, action, created_at) values

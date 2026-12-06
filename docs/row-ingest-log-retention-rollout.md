@@ -1,5 +1,7 @@
 # Row ingest log retention rollout
 
+**Current ownership:** `202612060001_row_ingest_log_single_owner.sql` disables the `row_ingest_log_90d` policy for `raw.run_retention_cleanup`. The dedicated `raw.prune_row_ingest_log` cron owns direct cleanup and still reads the disabled row's retention interval. Deleting old `raw.sync_runs` can still cascade to its log rows. See [the single-owner spec](row-ingest-log-single-owner/SPEC.md) for verification and rollback. The rollout details below describe the earlier migration and its original behavior, not the current log cleanup owner.
+
 The nightly job `data_retention_cleanup_daily_0230_denver` deletes old `raw.sync_runs` rows. That delete cascades to `raw.row_ingest_log` through `run_id`. The log table has no index on `run_id`, so each cascaded delete scans the whole table, the statement times out, and the transaction rolls back every policy in the run.
 
 `supabase/migrations/202610300001_row_ingest_log_retention_cleanup.sql` shortens `row_ingest_log` retention to 14 days, raises its batch size to 200000, deletes that table by `created_at` in batches before `sync_runs`, and stops one table's timeout from rolling back the batches that already finished. The policy key stays `row_ingest_log_90d`. Specialist point policies are unchanged.
