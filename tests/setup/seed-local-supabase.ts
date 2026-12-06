@@ -5,6 +5,8 @@ import path from "node:path"
 
 import { createClient } from "@supabase/supabase-js"
 
+import { seedHelpDeskFixtures } from "./help-desk-fixtures"
+
 const TEST_PASSWORD = process.env.CANOPY_TEST_PASSWORD ?? "canopy-test-password"
 type AnySupabaseClient = any
 
@@ -986,6 +988,7 @@ async function seedLocalData({
   })
   await seedWiki(supabase, wikiManager.id)
   await seedSupportDirectory(supabase)
+  await seedHelpDeskFixtures(supabaseUrl, serviceRoleKey)
 }
 
 async function main() {
