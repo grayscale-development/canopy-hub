@@ -1,30 +1,39 @@
 # Local Help Desk demo
 
-Use this branch and local Supabase only. Install dependencies with `corepack pnpm install`, and configure the existing local Supabase URL, anonymous key, and service-role key in the local environment files using the repository's normal setup. Never use hosted credentials. Start and seed the local stack:
+Use only this checkout, local Supabase on `http://127.0.0.1:54321`, and the local app. The commands below assume the Supabase CLI 2.67.1, Docker, Node, Corepack, dependencies, and Playwright Chromium are already installed. Configure `.env.test.local` with the existing local Supabase values; do not print credentials. Set `CANOPY_TEST_PASSWORD` in that file only if using a custom local test password. For account switching, start the server with the same value in `HELP_DESK_DEMO_PASSWORD` if the password differs from the test default.
+
+In PowerShell, from this folder:
 
 ```powershell
-npx --yes supabase@2.67.1 start
-npx --yes supabase@2.67.1 db reset --local
+supabase start
+supabase db reset --local
 corepack pnpm test:db:seed
 $env:HELP_DESK_DEMO_SWITCH = '1'
 $env:OPENAI_CHAT_MODEL = 'fake-chat'
 $env:OPENAI_EMBEDDING_MODEL = 'fake-embedding'
-corepack pnpm dev
+node --env-file=.env.test.local node_modules/next/dist/bin/next dev
 ```
 
-Open `http://127.0.0.1:3000/login` and use the local Help Desk demo login. Seeded users are `andrew.bird@canopy.test` (HR and Finance), `theo.nash@canopy.test` (IT), `maya.hart@canopy.test` (HR), and `quinn.patel@canopy.test` (Finance). Passwords follow the existing test-password convention: `CANOPY_TEST_PASSWORD` if set, otherwise the repository's test default. If using a custom password, set `HELP_DESK_DEMO_PASSWORD` in the server environment to the same value for the switch. The switch is available only to Andrew and Theo, only with the flag enabled, outside production, and against local Supabase.
+On macOS, from this folder:
 
-Reset the demo before each rehearsal. This replaces the numbered demo tickets and resets the four demo users; it does not reset the entire database:
+```bash
+supabase start
+supabase db reset --local
+corepack pnpm test:db:seed
+export HELP_DESK_DEMO_SWITCH=1
+export OPENAI_CHAT_MODEL=fake-chat
+export OPENAI_EMBEDDING_MODEL=fake-embedding
+node --env-file=.env.test.local node_modules/next/dist/bin/next dev
+```
 
-```powershell
+The server must be started with those flags; changing a test shell does not change an already-running server. Open `http://127.0.0.1:3000/login` and sign in as `andrew.bird@canopy.test` (HR and Finance). The header switches between Andrew and `theo.nash@canopy.test` (IT) on the server. Maya and Quinn are seeded as agents. The local switch is disabled in production and against non-local Supabase.
+
+Before each rehearsal, run this in a second terminal on Windows or macOS:
+
+```bash
 node --env-file=.env.test.local --import tsx scripts/help-desk-demo-reset.ts
 ```
 
-The reset refuses non-local Supabase unless its explicit staging override is set. Do not use that override for this local-only demo. Run the browser checks and screenshots outside the sandbox after the reset, with the flags above set:
+This replaces only the numbered demo tickets and their conversation, suggestions and corrections, and resets the demo accounts. It refuses non-local Supabase. Follow [REHEARSAL.md](REHEARSAL.md) for the spoken script. The browser tests and screenshot capture also reset the fixtures; do not run them during a rehearsal. Captures are written to `docs/help-desk/screenshots/`. Email, phone and API are seeded source labels; no external messages are sent.
 
-```powershell
-node --env-file=.env.test.local node_modules/@playwright/test/cli.js test tests/e2e/help-desk.spec.ts --workers=1
-node scripts/help-desk-screenshots.mjs
-```
-
-The browser tests reset the demo fixtures before and after their run. They require local app and Supabase URLs. Email, phone, and API are source labels on seeded tickets; no external messages are sent.
+Operator validation and capture commands are in [HANDOFF.md](HANDOFF.md).

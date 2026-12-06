@@ -8,11 +8,10 @@ async function main() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? ""
   if (!url || !key)
     throw new Error("Supabase URL and service role key are required")
-  const allowStaging = process.env.HELP_DESK_DEMO_ALLOW_REMOTE === "staging"
-  if (!isLocalHelpDeskUrl(url) && !allowStaging) {
+  if (!isLocalHelpDeskUrl(url)) {
     throw new Error("Refusing to reset a non-local Supabase database")
   }
-  await resetHelpDeskFixtures(url, key, allowStaging)
+  await resetHelpDeskFixtures(url, key)
   console.log("Help Desk demo fixtures reset.")
 }
 

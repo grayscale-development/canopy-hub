@@ -1,44 +1,77 @@
-import { expect, test } from "@playwright/test"
+import { expect, test, type Page } from "@playwright/test"
 import {
   editAndSendSuggestion,
   resetHelpDesk,
   signInHelpDesk,
 } from "./help-desk-helpers"
 
-test.describe.configure({ mode: "serial" })
-test.beforeAll(() => resetHelpDesk())
+test.setTimeout(120_000)
+test.beforeEach(() => resetHelpDesk())
 test.afterAll(() => resetHelpDesk())
 
-test("inbox, edits, learning, privacy and Milo clearance", async ({ page }) => {
+async function checkFilterCounts(page: Page) {
+  const filters = page.getByRole("navigation", { name: "Help Desk filters" })
+  const links = await filters.getByRole("link").all()
+  const destinations = await Promise.all(
+    links.map(async (link) => ({
+      href: await link.getAttribute("href"),
+      count: Number((await link.innerText()).trim().split(/\s+/).at(-1)),
+    }))
+  )
+  for (const { href, count } of destinations) {
+    expect(href).toBeTruthy()
+    expect(Number.isFinite(count)).toBeTruthy()
+    await page.goto(href!)
+    await expect(page.locator("tbody tr")).toHaveCount(count)
+  }
+}
+
+test("inbox filters retain the other selection and counts match destinations", async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  page.on("console", (message) => {
+    if (message.type() === "error" && /hydrat/i.test(message.text()))
+      errors.push(message.text())
+  })
   await signInHelpDesk(page)
+  for (const name of ["Canopy Wiki", "Learning Hub", "Newsletters"]) {
+    await expect(page.getByRole("link", { name, exact: true })).toBeVisible()
+  }
   await expect(
-    page.getByRole("link", { name: /Wage garnishment packet — Jordan Hale/ })
+    page.getByRole("link", { name: "Settings", exact: true })
   ).toBeVisible()
-  await page
-    .getByRole("navigation", { name: "Help Desk filters" })
-    .getByRole("link", { name: /^Pending/ })
-    .click()
+  const views = page.getByRole("region", { name: "Ticket views" })
+  const teams = page.getByRole("region", { name: "Teams" })
+  await expect(page.locator("tbody tr")).toHaveCount(7)
+  await views.getByRole("link", { name: /^Pending\s+\d+$/ }).click()
   await expect(
     page.getByRole("link", { name: /Waiting on carrier confirmation/ })
   ).toBeVisible()
-  await expect(
-    page.getByRole("link", { name: /Wage garnishment packet — Jordan/ })
-  ).toHaveCount(0)
-  await page
-    .getByRole("navigation", { name: "Help Desk filters" })
-    .getByRole("link", { name: /^All\s/ })
-    .first()
-    .click()
-  await page
-    .getByRole("navigation", { name: "Help Desk filters" })
-    .getByRole("link", { name: /^Finance/ })
-    .click()
+  await teams.getByRole("link", { name: /^Finance\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=pending&dept=finance/)
+  await expect(page.locator("tbody tr")).toHaveCount(0)
+  await views.getByRole("link", { name: /^All\s+\d+$/ }).click()
   await expect(
     page.getByRole("link", { name: /Payoff wire instructions/ })
   ).toBeVisible()
+  await expect(page.locator("tbody tr")).toHaveCount(2)
+  await checkFilterCounts(page)
+  await page.goto("/help-desk?view=pending&dept=all")
+  await checkFilterCounts(page)
+  await page.goto("/help-desk/1001")
   await expect(
-    page.getByRole("link", { name: /Wage garnishment packet — Jordan/ })
-  ).toHaveCount(0)
+    page.getByRole("heading", { name: /Wage garnishment/ })
+  ).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "Edit", exact: true })
+  ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test("ticket fields persist after reload", async ({ page }) => {
+  await signInHelpDesk(page)
   await page.goto("/help-desk/1001")
   await page.getByLabel("Status", { exact: true }).selectOption("pending")
   await page.getByLabel("Priority", { exact: true }).selectOption("urgent")
@@ -60,12 +93,29 @@ test("inbox, edits, learning, privacy and Milo clearance", async ({ page }) => {
   await expect(
     page.getByLabel("Assignee", { exact: true }).locator("option:checked")
   ).toHaveText("Andrew Bird")
-  await page.getByLabel("Type", { exact: true }).fill("Garnishment")
-  await page.getByRole("button", { name: "Save ticket" }).click()
+})
+
+test("public reply and internal note persist", async ({ page }) => {
+  await signInHelpDesk(page)
+  await page.goto("/help-desk/1001")
+  await page
+    .getByLabel("Reply or note", { exact: true })
+    .fill("Public test reply")
+  await page.getByRole("button", { name: "Send", exact: true }).click()
+  await expect(page.getByText("Public test reply")).toBeVisible()
   await page.getByLabel("Reply visibility").selectOption("internal_note")
   await page.getByLabel("Reply or note", { exact: true }).fill("HR test note")
   await page.getByRole("button", { name: "Send", exact: true }).click()
   await expect(page.getByText("HR test note")).toBeVisible()
+  await page.reload()
+  await expect(page.getByText("Public test reply")).toBeVisible()
+  await expect(page.getByText("HR test note")).toBeVisible()
+})
+
+test("an edited suggestion teaches the next similar ticket", async ({
+  page,
+}) => {
+  await signInHelpDesk(page)
   await editAndSendSuggestion(page)
   await page.goto("/help-desk/1002")
   await expect(
@@ -74,37 +124,10 @@ test("inbox, edits, learning, privacy and Milo clearance", async ({ page }) => {
   await expect(
     page.getByText(/Learned from Andrew Bird.s edit on #1001/)
   ).toBeVisible()
-  for (const width of [900, 1440]) {
-    await page.setViewportSize({ width, height: 900 })
-    const composer = page
-      .locator("form")
-      .filter({ has: page.getByLabel("Reply or note", { exact: true }) })
-    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight))
-    const a = await composer.boundingBox()
-    const b = await page.getByRole("button", { name: "Ask Milo" }).boundingBox()
-    expect(
-      a &&
-        b &&
-        (a.x + a.width <= b.x ||
-          b.x + b.width <= a.x ||
-          a.y + a.height <= b.y ||
-          b.y + b.height <= a.y)
-    ).toBeTruthy()
-    const panel = await page
-      .locator("aside")
-      .filter({
-        has: page.getByRole("heading", { name: "Ticket", exact: true }),
-      })
-      .boundingBox()
-    expect(
-      panel &&
-        b &&
-        (panel.x + panel.width <= b.x ||
-          b.x + b.width <= panel.x ||
-          panel.y + panel.height <= b.y ||
-          b.y + b.height <= panel.y)
-    ).toBeTruthy()
-  }
+})
+
+test("IT sees only its part of a shared ticket", async ({ page }) => {
+  await signInHelpDesk(page)
   await page.getByRole("button", { name: /Switch to Theo Nash/ }).click()
   await expect(page.getByText(/Viewing as Theo Nash/)).toBeVisible()
   await expect(
@@ -117,4 +140,88 @@ test("inbox, edits, learning, privacy and Milo clearance", async ({ page }) => {
   await expect(page.getByText(/private benefits question/i)).toHaveCount(0)
   await page.goto("/help-desk/1001")
   await expect(page.getByText(/not found/i).first()).toBeVisible()
+})
+
+test("composer and ticket panel clear Milo and its hint", async ({ page }) => {
+  await signInHelpDesk(page)
+  await page.goto("/help-desk/1001")
+  const composer = page
+    .locator("form")
+    .filter({ has: page.getByLabel("Reply or note", { exact: true }) })
+  const panel = page
+    .locator("aside")
+    .filter({ has: page.getByRole("heading", { name: "Ticket", exact: true }) })
+  const launcher = page.getByRole("button", { name: "Ask Milo" })
+  const hint = page
+    .getByRole("status")
+    .filter({ hasText: "Milo lives here now" })
+  await expect(launcher).toBeVisible()
+  await expect(hint).toBeVisible()
+  for (const width of [1440, 900, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    for (const target of [composer, panel]) {
+      await target.evaluate((element) =>
+        element.scrollIntoView({ block: "end" })
+      )
+      await page.evaluate(() => window.scrollBy(0, 80))
+      const a = await target.boundingBox()
+      for (const overlay of [launcher, hint]) {
+        await expect(overlay).toBeVisible()
+        const b = await overlay.boundingBox()
+        expect(
+          a &&
+            b &&
+            (a.x + a.width <= b.x ||
+              b.x + b.width <= a.x ||
+              a.y + a.height <= b.y ||
+              b.y + b.height <= a.y)
+        ).toBeTruthy()
+      }
+    }
+  }
+})
+
+test("mobile composer and ticket panel clear the Milo launcher", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    baseURL,
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+  try {
+    const page = await context.newPage()
+    await signInHelpDesk(page)
+    await page.goto("/help-desk/1001")
+    const launcher = page.getByRole("button", { name: "Ask Milo" })
+    await expect(launcher).toBeVisible()
+    const targets = [
+      page
+        .locator("form")
+        .filter({ has: page.getByLabel("Reply or note", { exact: true }) }),
+      page.locator("aside").filter({
+        has: page.getByRole("heading", { name: "Ticket", exact: true }),
+      }),
+    ]
+    for (const target of targets) {
+      await target.evaluate((element) =>
+        element.scrollIntoView({ block: "end" })
+      )
+      await page.evaluate(() => window.scrollBy(0, 80))
+      const a = await target.boundingBox()
+      const b = await launcher.boundingBox()
+      expect(
+        a &&
+          b &&
+          (a.x + a.width <= b.x ||
+            b.x + b.width <= a.x ||
+            a.y + a.height <= b.y ||
+            b.y + b.height <= a.y)
+      ).toBeTruthy()
+    }
+  } finally {
+    await context.close()
+  }
 })

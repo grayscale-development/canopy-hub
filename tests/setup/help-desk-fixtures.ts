@@ -190,10 +190,15 @@ async function ensureUsers(supabase: SupabaseClient) {
   const permissions = await supabase
     .from("permissions")
     .select("id,code")
-    .in("code", ["helpdesk.beta", "helpdesk.agent", "helpdesk.lead"])
+    .in("code", [
+      "helpdesk.beta",
+      "helpdesk.agent",
+      "helpdesk.lead",
+      "settings.access",
+    ])
   checked(permissions.error)
-  if (permissions.data?.length !== 3)
-    throw new Error("Help Desk migration is required")
+  if (permissions.data?.length !== 4)
+    throw new Error("Help Desk and Settings permissions are required")
   for (const fixture of HELP_DESK_USERS) {
     const existing = listed.data.users.find(
       (user) => user.email?.toLowerCase() === fixture.email
@@ -223,9 +228,15 @@ async function ensureUsers(supabase: SupabaseClient) {
           )
       ).error
     )
-    const grants = permissions.data.filter(
-      (permission) => fixture.lead || permission.code !== "helpdesk.lead"
-    )
+    const grants = permissions.data.filter((permission) => {
+      if (permission.code === "helpdesk.lead") return fixture.lead
+      if (permission.code === "settings.access")
+        return (
+          fixture.email === "andrew.bird@canopy.test" ||
+          fixture.email === "theo.nash@canopy.test"
+        )
+      return true
+    })
     checked(
       (
         await supabase.from("user_permissions").upsert(
@@ -264,10 +275,9 @@ async function ensureUsers(supabase: SupabaseClient) {
 /** Replaces only the numbered demo tickets; the caller must check its target. */
 export async function resetHelpDeskFixtures(
   url: string,
-  serviceRoleKey: string,
-  allowStaging = false
+  serviceRoleKey: string
 ) {
-  if (!isLocalHelpDeskUrl(url) && !allowStaging)
+  if (!isLocalHelpDeskUrl(url))
     throw new Error("Help Desk fixtures require local Supabase")
   const supabase = createClient(url, serviceRoleKey, {
     auth: { persistSession: false, autoRefreshToken: false },

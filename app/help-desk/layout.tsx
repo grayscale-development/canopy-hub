@@ -24,7 +24,8 @@ export default async function HelpDeskLayout({
   const account = demoSwitchTarget(
     user.email,
     process.env.HELP_DESK_DEMO_SWITCH === "1",
-    process.env.VERCEL_ENV === "production",
+    process.env.NODE_ENV === "production" ||
+      process.env.VERCEL_ENV === "production",
     process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""
   )
   return (

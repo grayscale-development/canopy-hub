@@ -45,16 +45,18 @@ export default async function HelpDeskPage({
       parts: parts.filter((part) => part.ticket_id === ticket.id),
     }))
     .filter((row) => row.parts.length)
-  const visible = groups
-    .map((row) => ({
-      ...row,
-      matching: row.parts.filter(
-        (part) =>
-          (dept === "all" || part.department_code === dept) &&
-          inView(part, view, user.id)
-      ),
-    }))
-    .filter((row) => row.matching.length)
+  const matchingRows = (nextView: string, nextDept: string) =>
+    groups
+      .map((row) => ({
+        ...row,
+        matching: row.parts.filter(
+          (part) =>
+            (nextDept === "all" || part.department_code === nextDept) &&
+            inView(part, nextView, user.id)
+        ),
+      }))
+      .filter((row) => row.matching.length)
+  const visible = matchingRows(view, dept)
   const href = (nextView: string, nextDept: string) =>
     `/help-desk?view=${encodeURIComponent(nextView)}&dept=${encodeURIComponent(nextDept)}`
   return (
@@ -63,55 +65,38 @@ export default async function HelpDeskPage({
         aria-label="Help Desk filters"
         className="w-full shrink-0 border-b bg-background p-3 md:w-56 md:border-r md:border-b-0"
       >
-        <p className="px-2 py-2 text-xs font-medium text-muted-foreground uppercase">
-          Tickets
-        </p>
-        {views.map(([value, title], index) => (
-          <Link
-            key={value}
-            href={href(value, dept)}
-            aria-current={view === value ? "page" : undefined}
-            className={`flex items-center justify-between rounded-md px-2 py-2 text-sm ${index === 3 ? "mt-2 border-t pt-3" : ""} ${view === value ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60"}`}
-          >
-            <span>{title}</span>
-            <span>
-              {
-                groups.filter((row) =>
-                  row.parts.some(
-                    (part) =>
-                      (dept === "all" || part.department_code === dept) &&
-                      inView(part, value, user.id)
-                  )
-                ).length
-              }
-            </span>
-          </Link>
-        ))}
-        <p className="mt-3 border-t px-2 pt-4 pb-2 text-xs font-medium text-muted-foreground uppercase">
-          Teams
-        </p>
-        {[{ code: "all", name: "All teams" }, ...departments].map((team) => (
-          <Link
-            key={team.code}
-            href={href(view, team.code)}
-            aria-current={dept === team.code ? "page" : undefined}
-            className={`flex justify-between rounded-md px-2 py-2 text-sm ${dept === team.code ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60"}`}
-          >
-            <span>{team.name}</span>
-            <span>
-              {
-                groups.filter((row) =>
-                  row.parts.some(
-                    (part) =>
-                      (team.code === "all" ||
-                        part.department_code === team.code) &&
-                      inView(part, view, user.id)
-                  )
-                ).length
-              }
-            </span>
-          </Link>
-        ))}
+        <section aria-label="Ticket views">
+          <p className="px-2 py-2 text-xs font-medium text-muted-foreground uppercase">
+            Tickets
+          </p>
+          {views.map(([value, title], index) => (
+            <Link
+              key={value}
+              href={href(value, dept)}
+              aria-current={view === value ? "page" : undefined}
+              className={`flex items-center justify-between rounded-md px-2 py-2 text-sm ${index === 3 ? "mt-2 border-t pt-3" : ""} ${view === value ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60"}`}
+            >
+              <span>{title}</span>
+              <span>{matchingRows(value, dept).length}</span>
+            </Link>
+          ))}
+        </section>
+        <section aria-label="Teams">
+          <p className="mt-3 border-t px-2 pt-4 pb-2 text-xs font-medium text-muted-foreground uppercase">
+            Teams
+          </p>
+          {[{ code: "all", name: "All teams" }, ...departments].map((team) => (
+            <Link
+              key={team.code}
+              href={href(view, team.code)}
+              aria-current={dept === team.code ? "page" : undefined}
+              className={`flex justify-between rounded-md px-2 py-2 text-sm ${dept === team.code ? "bg-muted font-medium" : "text-muted-foreground hover:bg-muted/60"}`}
+            >
+              <span>{team.name}</span>
+              <span>{matchingRows(view, team.code).length}</span>
+            </Link>
+          ))}
+        </section>
       </nav>
       <div className="min-w-0 flex-1 p-4 md:p-6">
         <h1 className="text-3xl font-semibold tracking-tight">Help Desk</h1>
@@ -141,7 +126,7 @@ export default async function HelpDeskPage({
                     <td className="p-4">
                       <Link
                         className="font-medium hover:underline"
-                        href={`/help-desk/${ticket.id}${dept !== "all" ? `?dept=${dept}` : ""}`}
+                        href={`/help-desk/${ticket.id}?dept=${part.department_code}`}
                       >
                         {part.subject}
                       </Link>{" "}

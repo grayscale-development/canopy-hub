@@ -1,20 +1,27 @@
 NEEDS DB RESET
 
-The migration changed after the local database was last reset. The sandbox can reach the database TCP port, but no PostgreSQL client is installed. Reset and reseed outside the sandbox before testing the new message RPC:
+The seed files changed in this continuation. Reset and seed the **local** database before operator verification. The migration itself did not change in this run. The sandbox cannot write git metadata or launch browsers, Vitest, Docker, or the Next build worker; leave the changes uncommitted for the operator.
 
-```powershell
-npx --yes supabase@2.67.1 db reset --local
-corepack pnpm test:db:seed
+Andrew's apparent missing tickets came from selecting **All teams** while **Pending** remained active, then selecting Finance. The two filter dimensions are intentionally retained. Counts now use the exact same matching function as the destination rows; a count under Tickets preserves the selected team, and a count under Teams preserves the selected view. The local REST smoke returned:
+
+```text
+Andrew: 1001, 1002, 1003, 1004, 1008, 1010, 1011
+Theo: 1003, 1005, 1006, 1007, 1009
 ```
 
-The sandbox also rejects child process creation (`spawn EPERM`) for the Next dev server and the Vitest runner. Run these outside it, from this clone after the reset:
+The smoke also checks direct IT reads of HR messages, suggestions and an actual temporary correction, and rejects an IT call to the HR message RPC. The temporary correction is removed by ID. The only Help Desk security-definer function uses an empty search path and checks the caller's beta and agent permissions and department membership; the message RPC is security invoker. Library navigation is unconditional for signed-in users; the sidebar sections are prevented from shrinking out of view. The local Andrew and Theo fixtures have Settings access. Dates use America/Denver. Browser verification of the Library, hydration, Milo clearance, and screenshots is still required.
+
+## Operator: Windows PowerShell
+
+Use the existing checkout and a local-only `.env.test.local`. `supabase` below is the already-installed 2.67.1 CLI; it must target the local stack. Start the app in a separate terminal with the commands in [DEMO.md](DEMO.md). Set the fake provider and switch flag **before** starting that server.
 
 ```powershell
+supabase db reset --local
+corepack pnpm test:db:seed
+node --env-file=.env.test.local scripts/help-desk-privacy-smoke.mjs
 corepack pnpm lint
 corepack pnpm typecheck
-corepack pnpm test
-node scripts/run-db-tests.mjs
-corepack pnpm build
+$env:PLAYWRIGHT_SKIP_WEBSERVER = '1'
 $env:HELP_DESK_DEMO_SWITCH = '1'
 $env:OPENAI_CHAT_MODEL = 'fake-chat'
 $env:OPENAI_EMBEDDING_MODEL = 'fake-embedding'
@@ -24,6 +31,24 @@ $env:HELP_DESK_MEASURE = '1'
 node --env-file=.env.test.local node_modules/@playwright/test/cli.js test tests/e2e/help-desk-measure.spec.ts --workers=1
 ```
 
-Local git metadata is read-only inside this sandbox: `git add` failed creating `.git/index.lock`. Commit the reviewed changes outside the sandbox. The existing commit is `ecf102c`; all continuation changes remain uncommitted. See [DEMO.md](DEMO.md) and [REHEARSAL.md](REHEARSAL.md) for the demo flow.
+## Operator: macOS
 
-Validation inside the sandbox: lint and typecheck passed; the build compiled but its TypeScript worker hit `spawn EPERM`. Vitest and the DB runner hit the same restriction. `node scripts/help-desk-security-smoke.mjs` passed an offline migration, RLS, and atomic-correction smoke, and `node --env-file=.env.test.local scripts/help-desk-privacy-smoke.mjs` passed against the pre-reset local database with real HR and IT sessions. The Playwright specs were discovered, but browser runs, screenshots, and measurements remain pending.
+With the local stack and app already running as described in [DEMO.md](DEMO.md):
+
+```bash
+supabase db reset --local
+corepack pnpm test:db:seed
+node --env-file=.env.test.local scripts/help-desk-privacy-smoke.mjs
+corepack pnpm lint
+corepack pnpm typecheck
+export PLAYWRIGHT_SKIP_WEBSERVER=1
+export HELP_DESK_DEMO_SWITCH=1
+export OPENAI_CHAT_MODEL=fake-chat
+export OPENAI_EMBEDDING_MODEL=fake-embedding
+node --env-file=.env.test.local node_modules/@playwright/test/cli.js test tests/e2e/help-desk.spec.ts --workers=1
+node scripts/help-desk-screenshots.mjs
+export HELP_DESK_MEASURE=1
+node --env-file=.env.test.local node_modules/@playwright/test/cli.js test tests/e2e/help-desk-measure.spec.ts --workers=1
+```
+
+Capture produces `01-inbox-hr-1440`, `02-ticket-1001-suggestion`, `03-editing-suggestion`, `04-ticket-1002-learned`, `05-inbox-it`, `06-ticket-1003-it`, `07-ticket-1003-hr`, and `08-ticket-mobile-390` PNGs in `docs/help-desk/screenshots/`. Inspect the 900, 1440 and 390 px clearance and browser console if the focused test reports a failure. Reset before a rehearsal using [DEMO.md](DEMO.md). The operator's previously reported unrelated Vitest and DB failures remain outside Help Desk scope.

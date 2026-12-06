@@ -45,6 +45,7 @@ export default async function LoginPage() {
   const showHelpDeskDemoLogin =
     showLocalDevLogin &&
     process.env.HELP_DESK_DEMO_SWITCH === "1" &&
+    process.env.NODE_ENV !== "production" &&
     process.env.VERCEL_ENV !== "production"
 
   return (
@@ -94,9 +95,7 @@ export default async function LoginPage() {
             <GoogleSignInButton className="w-full py-5" />
           )}
           <div className="border-t border-white/20 pt-4">
-            <p className="text-xs text-white/70">
-              Version {packageJson.version}
-            </p>
+            <p className="text-xs text-white/70">Version {packageJson.version}</p>
           </div>
         </CardContent>
       </Card>
@@ -107,7 +106,7 @@ export default async function LoginPage() {
           alt="Grayscale Development logo"
           width={18}
           height={18}
-          className="h-[18px] w-[18px] rounded-sm object-contain opacity-50 invert"
+          className="h-[18px] w-[18px] rounded-sm object-contain invert opacity-50"
         />
         <p className="text-xs font-medium">Created by Grayscale Development</p>
       </div>

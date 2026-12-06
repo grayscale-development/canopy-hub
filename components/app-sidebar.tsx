@@ -117,7 +117,7 @@ export async function AppSidebar({
           />
         </div>
       </SidebarHeader>
-      <SidebarContent>
+      <SidebarContent className="[&>[data-slot=sidebar-group]]:shrink-0">
         <AppSidebarNav
           activePath={activePath}
           canViewHelpDesk={canViewHelpDesk}

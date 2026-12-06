@@ -16,7 +16,7 @@ describe("Help Desk fixture target guard", () => {
     ).rejects.toThrow("local Supabase")
   })
 
-  it("refuses a remote reset without the explicit staging opt-in", async () => {
+  it("refuses a remote reset", async () => {
     await expect(
       resetHelpDeskFixtures("https://example.invalid", "")
     ).rejects.toThrow("local Supabase")

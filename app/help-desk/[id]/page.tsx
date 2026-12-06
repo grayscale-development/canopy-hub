@@ -101,6 +101,7 @@ export default async function TicketPage({
                       {new Date(message.created_at).toLocaleString("en-US", {
                         dateStyle: "medium",
                         timeStyle: "short",
+                        timeZone: "America/Denver",
                       })}
                     </time>
                   </div>
@@ -189,6 +190,7 @@ export default async function TicketPage({
                   ? new Date(part.first_reply_at).toLocaleString("en-US", {
                       dateStyle: "medium",
                       timeStyle: "short",
+                      timeZone: "America/Denver",
                     })
                   : "Waiting for reply",
               ],
