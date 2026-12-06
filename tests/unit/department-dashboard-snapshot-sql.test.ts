@@ -163,6 +163,11 @@ describe("department dashboard snapshots", () => {
     ]) {
       await db.exec(readMigration(migration))
     }
+    const pruneCommitMigration = readMigration(
+      "202612050001_row_ingest_log_prune_commit.sql"
+    )
+    await db.exec(pruneCommitMigration)
+    await db.exec(pruneCommitMigration)
     await db.exec(`
       alter table raw.row_ingest_log add column if not exists id uuid default gen_random_uuid();
       alter table raw.row_ingest_log add column if not exists created_at timestamptz not null default now();
@@ -733,5 +738,131 @@ describe("department dashboard snapshots", () => {
     } else {
       expect(raised.rows[0]?.n).toBe(0)
     }
+  })
+
+  it("calls committed ingest-log prune procedures without a search_path setting", async () => {
+    await db.exec(`
+      create schema prune_test;
+      create procedure prune_test.with_search_path_commit()
+      language plpgsql
+      set search_path = ''
+      as $procedure$
+      begin
+        commit;
+      end;
+      $procedure$;
+    `)
+    try {
+      await expect(
+        db.exec("call prune_test.with_search_path_commit()")
+      ).rejects.toThrow(/invalid transaction termination/)
+    } finally {
+      await db.exec(
+        "drop procedure prune_test.with_search_path_commit(); drop schema prune_test;"
+      )
+    }
+
+    await db.exec(`
+      insert into raw.row_ingest_log (external_row_key, action, created_at) values
+        ('procedure-old-a', 'inserted', now() - interval '40 days'),
+        ('procedure-old-b', 'updated', now() - interval '30 days'),
+        ('procedure-old-c', 'failed', now() - interval '20 days'),
+        ('procedure-new', 'skipped', now());
+    `)
+    await db.exec("call raw.prune_row_ingest_log_batches(2, 10)")
+    const afterBatches = await db.query<{ external_row_key: string }>(`
+      select external_row_key
+      from raw.row_ingest_log
+      where external_row_key like 'procedure-%'
+      order by external_row_key
+    `)
+    expect(afterBatches.rows.map((row) => row.external_row_key)).toEqual([
+      "procedure-new",
+    ])
+
+    await db.exec(`
+      insert into raw.row_ingest_log (external_row_key, action, created_at) values
+        ('procedure-cap-a', 'inserted', now() - interval '40 days'),
+        ('procedure-cap-b', 'updated', now() - interval '30 days');
+    `)
+    await db.exec("call raw.prune_row_ingest_log_batches(1, 1)")
+    const capped = await db.query<{ n: number }>(`
+      select count(*)::integer as n
+      from raw.row_ingest_log
+      where external_row_key like 'procedure-cap-%'
+    `)
+    expect(capped.rows[0]?.n).toBe(1)
+
+    await db.exec("call raw.prune_row_ingest_log(2000, 100)")
+    const newRows = await db.query<{ external_row_key: string }>(`
+      select external_row_key
+      from raw.row_ingest_log
+      where external_row_key = 'procedure-new'
+    `)
+    expect(newRows.rows.map((row) => row.external_row_key)).toEqual([
+      "procedure-new",
+    ])
+
+    await db.exec(`
+      delete from raw.retention_policies
+      where policy_key = 'row_ingest_log_90d';
+      insert into raw.row_ingest_log (external_row_key, action, created_at) values
+        ('procedure-fallback-old', 'inserted', now() - interval '15 days'),
+        ('procedure-fallback-new', 'inserted', now() - interval '13 days');
+    `)
+    await db.exec("call raw.prune_row_ingest_log_batches(500, 1)")
+    const fallback = await db.query<{ external_row_key: string }>(`
+      select external_row_key
+      from raw.row_ingest_log
+      where external_row_key like 'procedure-fallback-%'
+      order by external_row_key
+    `)
+    expect(fallback.rows.map((row) => row.external_row_key)).toEqual([
+      "procedure-fallback-new",
+    ])
+
+    const procedures = await db.query<{
+      proname: string
+      proconfig: string[] | null
+      prosecdef: boolean
+      prokind: string
+      anon: boolean
+      authenticated: boolean
+      service_role: boolean
+    }>(`
+      select
+        p.proname,
+        p.proconfig,
+        p.prosecdef,
+        p.prokind,
+        has_function_privilege('anon', p.oid, 'execute') as anon,
+        has_function_privilege('authenticated', p.oid, 'execute') as authenticated,
+        has_function_privilege('service_role', p.oid, 'execute') as service_role
+      from pg_catalog.pg_proc p
+      join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'raw'
+        and p.proname in ('prune_row_ingest_log', 'prune_row_ingest_log_batches')
+      order by p.proname
+    `)
+    expect(procedures.rows).toEqual([
+      {
+        proname: "prune_row_ingest_log",
+        proconfig: null,
+        prosecdef: false,
+        prokind: "p",
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
+      {
+        proname: "prune_row_ingest_log_batches",
+        proconfig: null,
+        prosecdef: false,
+        prokind: "p",
+        anon: false,
+        authenticated: false,
+        service_role: true,
+      },
+    ])
   })
 })
