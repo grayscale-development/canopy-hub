@@ -37,6 +37,11 @@ From the wiki move tracker review. Apply these on the next similar change.
 - Persist filter picks under `wiki-move-filters:<userId>`. Skip read and write when the user id is missing or blank so we do not share a `wiki-move-filters:` key. Treat bad JSON, missing fields, and an unknown status as no saved picks. Catch quota and private-mode errors so storage cannot break the page.
 - When changing a filter default, update every parse path. A leftover occupancy fallback (`defaultDepartmentId`) on popstate or an empty URL will quietly restore Unassigned after the page default has moved to All.
 
+From the canopy production monthly review. Apply these on the next similar change.
+
+- A refresh hook must be gated on its own source/status check, never nested in an unrelated set such as `DASHBOARD_SNAPSHOT_SOURCES`.
+- Any PostgREST RPC refresh in data-sync wraps `retryOnceOnTimeout`, because `set_config('statement_timeout')` inside a function does not raise the authenticator's 8s cap.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
