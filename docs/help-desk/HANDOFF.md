@@ -1,24 +1,33 @@
-# Help Desk continuation run 4
+# Help Desk continuation run 5
 
-The operator already reset and seeded the local database and reported seven Help Desk browser tests: two passed and five failed. This continuation changes no migration or seed; another database reset is not required. All changes are local and uncommitted because this sandbox cannot write Git metadata or start test, browser, build, or Docker processes.
+Changes are local and uncommitted. The operator reported 6/7 browser tests passing on 16401cc and reviewed the previous captures. This continuation has not run browser tests, screenshots, lint, formatting, or typecheck: the sandbox cannot start child processes or browsers.
 
-## Changes and findings
+The ticket panel now keeps the returned saved values and shows **Saved**. Its old uncontrolled fields were reset by React to stale defaults, and the browser test also raced against another POST. The test now waits for the panel confirmation and checks all fields before and after reload.
 
-- The filter links already preserve the other selection. The test previously looked for a pending ticket that was also present in the All view, allowing it to click Finance before Pending finished navigating. It now waits for the URL and active view, and checks that changing status retains Finance.
-- Ticket Status, Priority, Assignee, and Type now have explicit, separate labels and control IDs. The composer already had explicit labels for Reply visibility and Reply or note. The ticket-field test waits for the save response before reloading.
-- The reply failure occurred **after reload**. The earlier text assertions could match the text still in the textarea, so the test could reload while sends were in flight. The test now waits for each message in a conversation article before reloading. The composer disables its controls during a send to avoid overwriting a pending edit. The server action awaits the message RPC and revalidates the ticket; the invoker RPC and existing policies permit the authorized public reply and first-reply update. No RPC or RLS change was made. The exact failure still needs browser confirmation.
-- The ticket page reserves at least 96px plus the bottom safe area for Milo. The clearance tests now scroll the actual Help Desk `main` container instead of `window`, and separately identify missing target and launcher boxes. The mobile snapshot showed the launcher, but did not identify which bounding box was null; the corrected test needs a rerun. Screenshot capture now includes the bottom of the ticket at 1440px, 900px, and 390px, and waits for the Andrew account switch before navigating.
-- The local demo password sign-in goes directly to Help Desk. The helper no longer visits Home, whose pre-existing HowWeWorkDialog hydration error is outside this work. Staging password sign-in still goes to Home.
-- Code review of the two previously passing flows found that suggestion editing still submits the suggestion ID and records the correction, and that the IT switch and department-scoped reads and policies are unchanged. These are code-reading conclusions, not new test results.
+The ticket page now renders the stored or learned suggestion on the server. A real configured provider may refresh it asynchronously; the fake or missing provider does not issue a refresh. When an agent sends an applied suggestion, its exact displayed text is saved for the existing correction RPC. The fixture reset adds an IT suggestion for 1003, assigns 1004 to Andrew, unassigns 1008, and adds Finance ticket 1012 so Andrew's On Hold view is also populated. The original learning and privacy conversations remain unchanged. Inbox names stay on one line.
 
-## Operator rerun
+Screenshot capture uses 1440 × 900 desktop defaults and viewport-sized images, with 900 and 390 variants. It waits for the suggestion text. Existing screenshots predate this change.
 
-Use the existing local Supabase and the already-running local app at `http://127.0.0.1:3000`. The app must have been started with the local demo switch and fake model settings described in [DEMO.md](DEMO.md). Run these in a separate PowerShell terminal from this checkout:
+Files changed:
+
+- `app/help-desk/[id]/page.tsx`, `conversation.tsx`, and new `ticket-form.tsx`: server-rendered suggestion and controlled ticket fields.
+- `app/help-desk/actions.ts`, `suggestion-actions.ts`, and `page.tsx`: saved fields, suggestion snapshot and optional refresh, and inbox spacing.
+- `lib/help-desk-initial-suggestion.ts` (new) and `lib/ai/provider.ts`: deterministic first paint and provider detection.
+- `tests/setup/help-desk-fixtures.ts`, `tests/e2e/help-desk.spec.ts`, and `tests/e2e/help-desk-screenshots.spec.ts`: fixtures and regression/capture checks.
+- `docs/help-desk/DEMO.md`, `REHEARSAL.md`, `HANDOFF.md`, and `screenshots/README.md`: rehearsal, reset, and capture instructions.
+
+## Operator steps
+
+Use this checkout, the existing local Supabase, and the local app at `http://127.0.0.1:3000`. **A full database reset and migrations are not needed**, but the targeted demo fixture reset is needed once to apply the changed assignments, new ticket, and IT suggestion. It deletes the numbered demo tickets and their messages, suggestions, and corrections, and resets demo accounts. It refuses a non-local Supabase URL. Do not reset during a rehearsal.
+
+In a separate PowerShell terminal from this checkout:
 
 ```powershell
-npx prettier --write 'app/help-desk/[id]/page.tsx' 'app/help-desk/[id]/conversation.tsx' 'app/login/staging-password-sign-in.tsx' 'tests/e2e/help-desk-helpers.ts' 'tests/e2e/help-desk.spec.ts' 'tests/e2e/help-desk-screenshots.spec.ts' 'app/globals.css'
-npx eslint app/help-desk app/login/staging-password-sign-in.tsx tests/e2e/help-desk-helpers.ts tests/e2e/help-desk.spec.ts tests/e2e/help-desk-screenshots.spec.ts
+node --env-file=.env.test.local --import tsx scripts/help-desk-demo-reset.ts
+npx prettier --write 'app/help-desk/[id]/page.tsx' 'app/help-desk/[id]/conversation.tsx' 'app/help-desk/[id]/ticket-form.tsx' 'app/help-desk/page.tsx' 'app/help-desk/actions.ts' 'app/help-desk/suggestion-actions.ts' 'lib/help-desk-initial-suggestion.ts' 'lib/ai/provider.ts' 'tests/setup/help-desk-fixtures.ts' 'tests/e2e/help-desk.spec.ts' 'tests/e2e/help-desk-screenshots.spec.ts'
+npx eslint 'app/help-desk/[id]/page.tsx' 'app/help-desk/[id]/conversation.tsx' 'app/help-desk/[id]/ticket-form.tsx' 'app/help-desk/page.tsx' 'app/help-desk/actions.ts' 'app/help-desk/suggestion-actions.ts' 'lib/help-desk-initial-suggestion.ts' 'lib/ai/provider.ts' 'tests/setup/help-desk-fixtures.ts' 'tests/e2e/help-desk.spec.ts' 'tests/e2e/help-desk-screenshots.spec.ts'
 corepack pnpm typecheck
+corepack pnpm exec vitest run tests/unit/help-desk-fixtures.test.ts tests/unit/help-desk-suggestions.test.ts
 $env:PLAYWRIGHT_SKIP_WEBSERVER = '1'
 $env:HELP_DESK_DEMO_SWITCH = '1'
 $env:OPENAI_CHAT_MODEL = 'fake-chat'
@@ -27,6 +36,6 @@ node --env-file=.env.test.local node_modules/@playwright/test/cli.js test tests/
 node scripts/help-desk-screenshots.mjs
 ```
 
-The browser test resets the local demo fixtures before each test and after the suite; screenshot capture also resets them. Do not run either during a rehearsal. Confirm all seven tests, including the two previously passing flows, and inspect the actual ticket page at 1440px, 900px and 390px: scroll the conversation and Ticket panel to their ends and verify Milo and its hint do not cover them. Inspect `09-ticket-bottom-1440.png`, `09-ticket-bottom-900.png`, and `09-ticket-bottom-390.png` and the other generated captures in `docs/help-desk/screenshots/`. If a test fails, retain its error context and screenshot; for a missing mobile box, the assertion now says whether the target or Milo overlay was missing.
+The running server itself must have been started with the local demo switch and fake provider described in [DEMO.md](DEMO.md); setting the test terminal variables does not change it. The tests and screenshot script each reset the demo fixtures before and after their run. Run the targeted reset again before a rehearsal if any manual changes were made.
 
-The previous local privacy smoke returned Andrew 1001, 1002, 1003, 1004, 1008, 1010, 1011 and Theo 1003, 1005, 1006, 1007, 1009. No privacy smoke, browser, lint, formatter, typecheck, or build was run in this continuation.
+Confirm all seven browser tests, including the JavaScript-disabled first-paint checks for the seeded 1001 reply, learned 1002 reply, and IT-only 1003 reply. Check every Andrew view has a row; Finance plus Pending remains empty. Verify all four saved fields remain correct before and after reload. Review the new screenshots at 1440, 900, and 390 pixels, particularly the filled suggestion and single-line names at 1024–1440 pixels, and confirm Milo clearance. Capture and inspect a 1024-pixel inbox manually as the scripted variants do not include it. If a check fails, retain its error context and screenshot. The previously reviewed images and 6/7 result do not verify this continuation.

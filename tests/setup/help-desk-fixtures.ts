@@ -69,6 +69,7 @@ const tickets = [
   { id: 1009, name: "Casey Brooks", source: "email" },
   { id: 1010, name: "Northwind Advisors", source: "email" },
   { id: 1011, name: "Taylor Reed", source: "email" },
+  { id: 1012, name: "Jamie Lee", source: "email" },
 ] as const
 
 const parts = [
@@ -110,7 +111,7 @@ const parts = [
     subject: "Payoff wire instructions — Avery Kim",
     type: "Payoff",
     priority: "urgent",
-    assignee: "Quinn Patel",
+    assignee: "Andrew Bird",
   },
   {
     ticket: 1005,
@@ -142,7 +143,7 @@ const parts = [
     subject: "Waiting on carrier confirmation — benefits",
     type: "Benefits",
     priority: "normal",
-    assignee: "Maya Hart",
+    assignee: null,
     status: "pending",
   },
   {
@@ -171,6 +172,15 @@ const parts = [
     priority: "normal",
     assignee: "Maya Hart",
     status: "closed",
+  },
+  {
+    ticket: 1012,
+    department: "finance",
+    subject: "Invoice review on hold — Jamie Lee",
+    type: "Invoice",
+    priority: "normal",
+    assignee: "Quinn Patel",
+    status: "on_hold",
   },
 ] as const
 
@@ -430,6 +440,13 @@ export async function resetHelpDeskFixtures(
       author: "Help Desk",
       body: "The offboarding checklist is complete.",
     },
+    {
+      ticket: 1012,
+      dept: "finance",
+      kind: "public_reply",
+      author: "Quinn Patel",
+      body: "We are waiting for the vendor to clarify the invoice.",
+    },
   ]
   checked(
     (
@@ -455,7 +472,10 @@ export async function resetHelpDeskFixtures(
         [1001, 1002].map((ticket) => ({
           part_id: partId(ticket, "hr"),
           body: suggestion,
-        }))
+        })).concat({
+          part_id: partId(1003, "it"),
+          body: "Hi Sam, IT is preparing your laptop for pickup and will follow up with access details.",
+        })
       )
     ).error
   )

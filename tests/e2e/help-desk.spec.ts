@@ -44,7 +44,19 @@ test("inbox filters retain the other selection and counts match destinations", a
   ).toBeVisible()
   const views = page.getByRole("region", { name: "Ticket views" })
   const teams = page.getByRole("region", { name: "Teams" })
-  await expect(page.locator("tbody tr")).toHaveCount(7)
+  await expect(page.locator("tbody tr")).toHaveCount(8)
+  for (const link of await views.getByRole("link").all()) {
+    expect(Number((await link.innerText()).trim().split(/\s+/).at(-1))).toBeGreaterThan(0)
+  }
+  await views.getByRole("link", { name: /^Unassigned\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=unassigned&dept=all/)
+  await expect(page.getByRole("link", { name: /Waiting on carrier confirmation/ })).toBeVisible()
+  await views.getByRole("link", { name: /^My Open\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=my_open&dept=all/)
+  await expect(page.getByRole("link", { name: /Payoff wire instructions/ })).toBeVisible()
+  await views.getByRole("link", { name: /^On Hold\s+\d+$/ }).click()
+  await expect(page).toHaveURL(/view=on_hold&dept=all/)
+  await expect(page.getByRole("link", { name: /Invoice review on hold/ })).toBeVisible()
   await views.getByRole("link", { name: /^Pending\s+\d+$/ }).click()
   await expect(page).toHaveURL(/view=pending&dept=all/)
   await expect(
@@ -61,7 +73,7 @@ test("inbox filters retain the other selection and counts match destinations", a
   await expect(
     page.getByRole("link", { name: /Payoff wire instructions/ })
   ).toBeVisible()
-  await expect(page.locator("tbody tr")).toHaveCount(2)
+  await expect(page.locator("tbody tr")).toHaveCount(3)
   await checkFilterCounts(page)
   await page.goto("/help-desk?view=pending&dept=all")
   await checkFilterCounts(page)
@@ -87,29 +99,19 @@ test("ticket fields persist after reload", async ({ page }) => {
   await page
     .getByLabel("Assignee", { exact: true })
     .selectOption({ label: "Andrew Bird" })
-  const [response] = await Promise.all([
-    page.waitForResponse(
-      (response) =>
-        new URL(response.url()).pathname === "/help-desk/1001" &&
-        response.request().method() === "POST"
-    ),
-    page.getByRole("button", { name: "Save ticket" }).click(),
-  ])
-  await response.finished()
-  expect(response.ok()).toBeTruthy()
+  await page.getByRole("button", { name: "Save ticket" }).click()
+  await expect(page.locator("aside").getByRole("status")).toHaveText("Saved")
+  const expectSavedFields = async () => {
+    await expect(page.getByLabel("Status", { exact: true })).toHaveValue("pending")
+    await expect(page.getByLabel("Priority", { exact: true })).toHaveValue("urgent")
+    await expect(page.getByLabel("Type", { exact: true })).toHaveValue("Garnishment review")
+    await expect(
+      page.getByLabel("Assignee", { exact: true }).locator("option:checked")
+    ).toHaveText("Andrew Bird")
+  }
+  await expectSavedFields()
   await page.reload()
-  await expect(page.getByLabel("Status", { exact: true })).toHaveValue(
-    "pending"
-  )
-  await expect(page.getByLabel("Priority", { exact: true })).toHaveValue(
-    "urgent"
-  )
-  await expect(page.getByLabel("Type", { exact: true })).toHaveValue(
-    "Garnishment review"
-  )
-  await expect(
-    page.getByLabel("Assignee", { exact: true }).locator("option:checked")
-  ).toHaveText("Andrew Bird")
+  await expectSavedFields()
 })
 
 test("public reply and internal note persist", async ({ page }) => {
@@ -139,9 +141,30 @@ test("public reply and internal note persist", async ({ page }) => {
 
 test("an edited suggestion teaches the next similar ticket", async ({
   page,
+  browser,
+  baseURL,
 }) => {
   await signInHelpDesk(page)
-  await editAndSendSuggestion(page)
+  const noJs = await browser.newContext({
+    baseURL,
+    storageState: await page.context().storageState(),
+    javaScriptEnabled: false,
+  })
+  try {
+    const firstPaint = await noJs.newPage()
+    await firstPaint.goto("/help-desk/1001")
+    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
+      "Please send the completed garnishment packet to payroll"
+    )
+    await editAndSendSuggestion(page)
+    await firstPaint.goto("/help-desk/1002")
+    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
+      "Hi Riley, please upload the completed garnishment packet"
+    )
+    await expect(firstPaint.getByText(/Learned from Andrew Bird.s edit on #1001/)).toBeVisible()
+  } finally {
+    await noJs.close()
+  }
   await page.goto("/help-desk/1002")
   await expect(
     page.getByText(/Hi Riley, please upload the completed garnishment packet/)
@@ -151,7 +174,7 @@ test("an edited suggestion teaches the next similar ticket", async ({
   ).toBeVisible()
 })
 
-test("IT sees only its part of a shared ticket", async ({ page }) => {
+test("IT sees only its part of a shared ticket", async ({ page, browser, baseURL }) => {
   await signInHelpDesk(page)
   await page.getByRole("button", { name: /Switch to Theo Nash/ }).click()
   await expect(page.getByText(/Viewing as Theo Nash/)).toBeVisible()
@@ -163,6 +186,21 @@ test("IT sees only its part of a shared ticket", async ({ page }) => {
     page.getByRole("heading", { name: /Laptop access/ })
   ).toBeVisible()
   await expect(page.getByText(/private benefits question/i)).toHaveCount(0)
+  const noJs = await browser.newContext({
+    baseURL,
+    storageState: await page.context().storageState(),
+    javaScriptEnabled: false,
+  })
+  try {
+    const firstPaint = await noJs.newPage()
+    await firstPaint.goto("/help-desk/1003")
+    await expect(firstPaint.getByRole("region", { name: "Suggested reply" })).toContainText(
+      "IT is preparing your laptop for pickup"
+    )
+    await expect(firstPaint.getByText(/private benefits question/i)).toHaveCount(0)
+  } finally {
+    await noJs.close()
+  }
   await page.goto("/help-desk/1001")
   await expect(page.getByText(/not found/i).first()).toBeVisible()
 })

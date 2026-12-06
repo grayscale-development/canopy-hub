@@ -34,6 +34,6 @@ Before each rehearsal, run this in a second terminal on Windows or macOS:
 node --env-file=.env.test.local --import tsx scripts/help-desk-demo-reset.ts
 ```
 
-This replaces only the numbered demo tickets and their conversation, suggestions and corrections, and resets the demo accounts. It refuses non-local Supabase. Follow [REHEARSAL.md](REHEARSAL.md) for the spoken script. The browser tests and screenshot capture also reset the fixtures; do not run them during a rehearsal. Captures are written to `docs/help-desk/screenshots/`. Email, phone and API are seeded source labels; no external messages are sent.
+This replaces only the numbered demo tickets and their conversation, suggestions and corrections, and resets the demo accounts. Run it once after applying continuation run 5 even if the local database was already seeded; no full database reset or migration is needed. It refuses non-local Supabase. Andrew has tickets in every view, including Unassigned, My Open and On Hold. The seeded or learned suggestion appears on the initial ticket page; with the fake provider no model request is made. Follow [REHEARSAL.md](REHEARSAL.md) for the spoken script. The browser tests and screenshot capture also reset the fixtures; do not run them during a rehearsal. Captures are written to `docs/help-desk/screenshots/`. Email, phone and API are seeded source labels; no external messages are sent.
 
 Operator validation and capture commands are in [HANDOFF.md](HANDOFF.md).

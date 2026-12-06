@@ -1,17 +1,16 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
   checked,
   label,
   visibleTickets,
   type Message,
 } from "@/lib/help-desk-data"
-import { saveTicket } from "../actions"
+import { initialSuggestion } from "@/lib/help-desk-initial-suggestion"
+import { hasChatProvider } from "@/lib/ai/provider"
+import { TicketForm } from "./ticket-form"
 import { Conversation } from "./conversation"
 
-const selectClass = "h-10 w-full rounded-lg border bg-background px-2 text-sm"
 export default async function TicketPage({
   params,
   searchParams,
@@ -36,6 +35,7 @@ export default async function TicketPage({
       .order("created_at")
       .order("id")
   ) as Message[]
+  const { suggestion } = await initialSuggestion(supabase, part, ticket)
   const agents = new Map(
     members
       .filter(
@@ -75,7 +75,8 @@ export default async function TicketPage({
               ))}
             </nav>
           )}
-          <Conversation key={part.id} partId={part.id} ticketId={ticket.id}>
+          <Conversation key={part.id} partId={part.id} ticketId={ticket.id}
+            initialSuggestion={suggestion} refreshSuggestion={hasChatProvider()}>
             <div className="mt-5 space-y-3">
               {messages.map((message) => (
                 <article
@@ -119,93 +120,7 @@ export default async function TicketPage({
         </div>
         <aside className="h-fit rounded-lg border bg-background p-4">
           <h2 className="font-medium">Ticket</h2>
-          <form
-            action={saveTicket.bind(null, part.id, ticket.id)}
-            className="mt-4 space-y-3 text-sm"
-          >
-            <div>
-              <label
-                htmlFor="ticket-status"
-                className="block text-muted-foreground"
-              >
-                Status
-              </label>
-              <select
-                id="ticket-status"
-                name="status"
-                defaultValue={part.status}
-                className={`${selectClass} mt-1 text-foreground`}
-              >
-                {["open", "pending", "on_hold", "solved", "closed"].map(
-                  (value) => (
-                    <option key={value} value={value}>
-                      {label(value)}
-                    </option>
-                  )
-                )}
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="ticket-priority"
-                className="block text-muted-foreground"
-              >
-                Priority
-              </label>
-              <select
-                id="ticket-priority"
-                name="priority"
-                defaultValue={part.priority}
-                className={`${selectClass} mt-1 text-foreground`}
-              >
-                {["low", "normal", "high", "urgent"].map((value) => (
-                  <option key={value} value={value}>
-                    {label(value)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="ticket-assignee"
-                className="block text-muted-foreground"
-              >
-                Assignee
-              </label>
-              <select
-                id="ticket-assignee"
-                name="assignee"
-                defaultValue={part.assignee_id ?? ""}
-                className={`${selectClass} mt-1 text-foreground`}
-              >
-                <option value="">Unassigned</option>
-                {[...agents].map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="ticket-type"
-                className="block text-muted-foreground"
-              >
-                Type
-              </label>
-              <Input
-                id="ticket-type"
-                name="type"
-                defaultValue={part.type}
-                maxLength={100}
-                required
-                className="mt-1 text-foreground"
-              />
-            </div>
-            <Button type="submit" size="sm">
-              Save ticket
-            </Button>
-          </form>
+          <TicketForm key={part.id} part={part} ticketId={ticket.id} agents={[...agents]} />
           <dl className="mt-5 space-y-3 text-sm">
             {[
               ["Requester", ticket.requester_name],

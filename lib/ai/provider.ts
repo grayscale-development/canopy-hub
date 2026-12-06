@@ -35,6 +35,11 @@ export function getChatModel() {
   return model
 }
 
+export function hasChatProvider() {
+  const model = process.env.OPENAI_CHAT_MODEL?.trim()
+  return Boolean(model && model !== "fake-chat" && process.env.OPENAI_API_KEY)
+}
+
 export function getFormatModel() {
   return process.env.OPENAI_FORMAT_MODEL?.trim() || "gpt-5-nano"
 }

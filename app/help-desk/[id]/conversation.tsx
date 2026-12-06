@@ -10,14 +10,18 @@ type Suggestion = Awaited<ReturnType<typeof generateSuggestion>>
 export function Conversation({
   partId,
   ticketId,
+  initialSuggestion,
+  refreshSuggestion,
   children,
 }: {
   partId: string
   ticketId: number
+  initialSuggestion: Suggestion
+  refreshSuggestion: boolean
   children: React.ReactNode
 }) {
   const router = useRouter()
-  const [suggestion, setSuggestion] = useState<Suggestion | null>(null)
+  const [suggestion, setSuggestion] = useState(initialSuggestion)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   const [body, setBody] = useState("")
@@ -25,25 +29,26 @@ export function Conversation({
   const [usingSuggestion, setUsingSuggestion] = useState(false)
   const [pending, setPending] = useState(false)
   const reply = useRef<HTMLTextAreaElement>(null)
+  const appliedSuggestion = useRef<string | null>(null)
   useEffect(() => {
+    if (!refreshSuggestion) return
     let cancelled = false
     generateSuggestion(partId, ticketId).then(
       (result) => {
-        if (!cancelled) setSuggestion(result)
+        if (!cancelled && !appliedSuggestion.current) setSuggestion(result)
       },
-      () => {
-        if (!cancelled) setError("The suggested reply could not be loaded.")
-      }
+      () => {} // The server-rendered suggestion remains available.
     )
     return () => {
       cancelled = true
     }
-  }, [partId, ticketId])
+  }, [partId, ticketId, refreshSuggestion])
   function applySuggestion(focus: boolean) {
     if (!suggestion) return
     setBody(suggestion.body)
     setKind("public_reply")
     setUsingSuggestion(true)
+    appliedSuggestion.current = suggestion.body
     setNotice("")
     if (focus) reply.current?.focus()
   }
@@ -51,12 +56,13 @@ export function Conversation({
     setPending(true)
     setError("")
     setNotice("")
-    if (usingSuggestion && kind === "public_reply" && suggestion)
-      form.set("suggestion", suggestion.id)
+    if (usingSuggestion && kind === "public_reply" && appliedSuggestion.current)
+      form.set("suggestion_body", appliedSuggestion.current)
     try {
       const result = await sendMessage(partId, ticketId, form)
       setBody("")
       setUsingSuggestion(false)
+      appliedSuggestion.current = null
       setNotice(
         result.learned
           ? "Saved. Help Desk will use your wording next time."
@@ -101,7 +107,7 @@ export function Conversation({
           )}
         </div>
         <p className="mt-3 whitespace-pre-wrap">
-          {suggestion?.body ?? "Preparing suggestion…"}
+          {suggestion.body}
         </p>
         {suggestion?.attribution && (
           <p className="mt-2 text-xs text-muted-foreground">
@@ -126,7 +132,10 @@ export function Conversation({
           disabled={pending}
           onChange={(event) => {
             setKind(event.target.value)
-            if (event.target.value !== "public_reply") setUsingSuggestion(false)
+            if (event.target.value !== "public_reply") {
+              setUsingSuggestion(false)
+              appliedSuggestion.current = null
+            }
           }}
           className="mt-3 h-10 w-full rounded-lg border bg-background px-2 text-sm"
         >

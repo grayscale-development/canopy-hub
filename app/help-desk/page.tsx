@@ -137,7 +137,7 @@ export default async function HelpDeskPage({
                         {label(ticket.source)}
                       </span>
                     </td>
-                    <td className="p-4 text-muted-foreground">
+                    <td className="p-4 whitespace-nowrap text-muted-foreground">
                       {ticket.requester_name}
                     </td>
                     <td className="p-4">
@@ -153,7 +153,7 @@ export default async function HelpDeskPage({
                     <td className="p-4 text-muted-foreground">
                       {matching.map((p) => label(p.department_code)).join(", ")}
                     </td>
-                    <td className="p-4 text-muted-foreground">
+                    <td className="p-4 whitespace-nowrap text-muted-foreground">
                       {part.assignee_name ? (
                         <>
                           <span className="mr-2 rounded-full border bg-muted px-1.5 py-1 text-xs">

@@ -83,11 +83,13 @@ export async function saveTicket(
     })
     .eq("id", partId)
     .eq("ticket_id", ticketId)
-    .select("id")
+    .select("status,priority,type,assignee_id")
     .maybeSingle()
-  if (!checked(result)) throw new Error("Ticket could not be saved")
+  const saved = checked(result)
+  if (!saved) throw new Error("Ticket could not be saved")
   revalidatePath("/help-desk")
   revalidatePath(`/help-desk/${ticketId}`)
+  return saved
 }
 
 export async function sendMessage(
@@ -95,7 +97,7 @@ export async function sendMessage(
   ticketId: number,
   form: FormData
 ) {
-  const { supabase } = await helpDeskSession()
+  const { supabase, user } = await helpDeskSession()
   const body = String(form.get("body") ?? "").trim()
   const kind = String(form.get("kind") ?? "")
   if (
@@ -104,9 +106,24 @@ export async function sendMessage(
     !["public_reply", "internal_note"].includes(kind)
   )
     throw new Error("Enter a reply or note")
-  const suggestion = String(form.get("suggestion") ?? "") || null
-  if (suggestion && !/^[0-9a-f-]{36}$/i.test(suggestion))
-    throw new Error("Invalid suggestion")
+  const suggestionBody = String(form.get("suggestion_body") ?? "")
+  let suggestion: string | null = null
+  if (suggestionBody) {
+    if (kind !== "public_reply" || suggestionBody.length > 10000 || !suggestionBody.trim())
+      throw new Error("Invalid suggestion")
+    const part = checked(
+      await supabase.from("helpdesk_ticket_parts").select("id")
+        .eq("id", partId).eq("ticket_id", ticketId).maybeSingle()
+    )
+    if (!part) throw new Error("Ticket not found")
+    const saved = checked(
+      await supabase.from("helpdesk_ai_suggestions")
+        .insert({ part_id: partId, body: suggestionBody, created_by: user.id })
+        .select("id").single()
+    )
+    if (!saved) throw new Error("Suggestion could not be saved")
+    suggestion = saved.id
+  }
   const learned = checked(
     await supabase.rpc("helpdesk_send_message", {
       p_part: partId,
