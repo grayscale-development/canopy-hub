@@ -15,6 +15,7 @@ create table public.helpdesk_departments (
 create table public.helpdesk_department_members (
   user_id uuid not null references auth.users(id) on delete cascade,
   department_code text not null references public.helpdesk_departments(code),
+  display_name text not null default '',
   primary key (user_id, department_code)
 );
 
@@ -111,7 +112,7 @@ alter table public.helpdesk_ai_corrections enable row level security;
 create policy helpdesk_departments_select on public.helpdesk_departments for select to authenticated
   using (app_private.helpdesk_can_work(code));
 create policy helpdesk_members_select on public.helpdesk_department_members for select to authenticated
-  using (user_id = (select auth.uid()) and app_private.helpdesk_can_work(department_code));
+  using (app_private.helpdesk_can_work(department_code));
 create policy helpdesk_parts_select on public.helpdesk_ticket_parts for select to authenticated
   using (app_private.helpdesk_can_work(department_code));
 create policy helpdesk_parts_update on public.helpdesk_ticket_parts for update to authenticated
@@ -148,3 +149,42 @@ grant insert on public.helpdesk_messages, public.helpdesk_ai_suggestions,
 grant all on public.helpdesk_departments, public.helpdesk_department_members,
   public.helpdesk_tickets, public.helpdesk_ticket_parts, public.helpdesk_messages,
   public.helpdesk_ai_suggestions, public.helpdesk_ai_corrections to service_role;
+
+-- Message and correction succeed together; all operations retain caller RLS.
+create function public.helpdesk_send_message(p_part uuid, p_ticket integer, p_kind text, p_body text, p_suggestion uuid default null)
+returns boolean language plpgsql security invoker set search_path = '' as $$
+declare
+  v_part public.helpdesk_ticket_parts%rowtype;
+  v_ticket public.helpdesk_tickets%rowtype;
+  v_suggestion public.helpdesk_ai_suggestions%rowtype;
+  v_message uuid;
+  v_author text := coalesce(nullif(auth.jwt()->'user_metadata'->>'full_name', ''), auth.jwt()->>'email', 'Agent');
+  v_edited boolean := false;
+begin
+  if auth.uid() is null or p_kind not in ('public_reply', 'internal_note') or length(btrim(coalesce(p_body, ''))) not between 1 and 10000 then
+    raise exception 'Invalid message';
+  end if;
+  select * into v_part from public.helpdesk_ticket_parts where id = p_part and ticket_id = p_ticket;
+  if not found then raise exception 'Ticket not found'; end if;
+  select * into v_ticket from public.helpdesk_tickets where id = p_ticket;
+  if not found then raise exception 'Ticket not found'; end if;
+  if p_suggestion is not null then
+    if p_kind <> 'public_reply' then raise exception 'A suggestion requires a public reply'; end if;
+    select * into v_suggestion from public.helpdesk_ai_suggestions where id = p_suggestion and part_id = p_part;
+    if not found then raise exception 'Suggestion not found'; end if;
+    v_edited := btrim(v_suggestion.body) <> btrim(p_body);
+  end if;
+  insert into public.helpdesk_messages (part_id, kind, body, author_id, author_name)
+    values (p_part, p_kind, btrim(p_body), auth.uid(), v_author) returning id into v_message;
+  if v_edited then
+    insert into public.helpdesk_ai_corrections (part_id, suggestion_id, message_id, type, subject, requester_name, suggestion_text, sent_text, author_id, author_name)
+      values (p_part, p_suggestion, v_message, v_part.type, v_part.subject, v_ticket.requester_name, v_suggestion.body, btrim(p_body), auth.uid(), v_author);
+  end if;
+  if p_kind = 'public_reply' then
+    update public.helpdesk_ticket_parts set first_reply_at = now(), updated_at = now() where id = p_part and first_reply_at is null;
+  end if;
+  return v_edited;
+end;
+$$;
+revoke all on function public.helpdesk_send_message(uuid, integer, text, text, uuid) from public, anon;
+grant execute on function public.helpdesk_send_message(uuid, integer, text, text, uuid) to authenticated;

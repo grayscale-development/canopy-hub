@@ -6,6 +6,7 @@ import {
   Building2Icon,
   ChartNoAxesCombinedIcon,
   HomeIcon,
+  InboxIcon,
   LifeBuoyIcon,
   ListTreeIcon,
   MessageSquarePlusIcon,
@@ -37,11 +38,26 @@ const directoryNav = [
   { title: "Branches", url: "/branches", icon: Building2Icon },
 ]
 
-export function AppSidebarNav({ activePath }: { activePath?: string }) {
+export function AppSidebarNav({
+  activePath,
+  canViewHelpDesk = false,
+}: {
+  activePath?: string
+  canViewHelpDesk?: boolean
+}) {
   return (
     <>
       {[
-        { title: "Start", items: dashboardNav },
+        {
+          title: "Start",
+          items: canViewHelpDesk
+            ? [
+                dashboardNav[0],
+                { title: "Help Desk", url: "/help-desk", icon: InboxIcon },
+                ...dashboardNav.slice(1),
+              ]
+            : dashboardNav,
+        },
         { title: "People", items: directoryNav },
       ].map((group) => (
         <SidebarGroup key={group.title}>

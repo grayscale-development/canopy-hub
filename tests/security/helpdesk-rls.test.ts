@@ -23,6 +23,9 @@ describe("Help Desk department isolation", () => {
       create function auth.uid() returns uuid language sql stable as $$
         select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
       $$;
+      create function auth.jwt() returns jsonb language sql stable as $$
+        select '{"email":"agent@canopy.test","user_metadata":{"full_name":"Demo Agent"}}'::jsonb
+      $$;
       create table public.permissions (id uuid primary key default gen_random_uuid(), name text, code text unique);
       create table public.user_permissions (user_id uuid, permission_id uuid);
       create function public.user_has_permission_code(p_user_id uuid, p_code text)
@@ -127,6 +130,42 @@ describe("Help Desk department isolation", () => {
       (await db.query("select sent_text from public.helpdesk_ai_corrections"))
         .rows
     ).toEqual([{ sent_text: "Private correction" }])
+  })
+
+  it("saves a reply and its correction together under the caller's department", async () => {
+    await asUser(itUser)
+    await expect(
+      db.query(
+        `select public.helpdesk_send_message('${hrPart}', 1003, 'public_reply', 'forged', '${hrSuggestion}')`
+      )
+    ).rejects.toThrow()
+    await asUser(hr)
+    const result = await db.query(
+      `select public.helpdesk_send_message('${hrPart}', 1003, 'public_reply', 'Edited answer', '${hrSuggestion}') as learned`
+    )
+    expect(result.rows).toEqual([{ learned: true }])
+    const correction = await db.query(
+      `select suggestion_text, sent_text, author_name from public.helpdesk_ai_corrections where sent_text = 'Edited answer'`
+    )
+    expect(correction.rows).toEqual([
+      {
+        suggestion_text: "Private HR suggestion",
+        sent_text: "Edited answer",
+        author_name: "Demo Agent",
+      },
+    ])
+    const before = await db.query(
+      `select count(*)::int as count from public.helpdesk_messages where part_id = '${hrPart}'`
+    )
+    await expect(
+      db.query(
+        `select public.helpdesk_send_message('${hrPart}', 1003, 'public_reply', 'Not sent', '00000000-0000-4000-8000-000000000000')`
+      )
+    ).rejects.toThrow()
+    const after = await db.query(
+      `select count(*)::int as count from public.helpdesk_messages where part_id = '${hrPart}'`
+    )
+    expect(after.rows).toEqual(before.rows)
   })
 
   it("revokes data access when the agent permission is removed", async () => {

@@ -42,6 +42,10 @@ export default async function LoginPage() {
     isLocalhostHost(host) &&
     /^http:\/\/(localhost|127\.0\.0\.1):54321$/.test(supabaseUrl)
   const showStagingPasswordLogin = isStagingPasswordLoginEnabled()
+  const showHelpDeskDemoLogin =
+    showLocalDevLogin &&
+    process.env.HELP_DESK_DEMO_SWITCH === "1" &&
+    process.env.VERCEL_ENV !== "production"
 
   return (
     <main
@@ -75,7 +79,12 @@ export default async function LoginPage() {
         </CardHeader>
         <CardContent className="space-y-5 px-7 pb-7 sm:px-8 sm:pb-8">
           {showLocalDevLogin ? (
-            <LocalDevSignInButton className="w-full py-5" />
+            <>
+              <LocalDevSignInButton className="w-full py-5" />
+              {showHelpDeskDemoLogin && (
+                <StagingPasswordSignIn local className="w-full py-5" />
+              )}
+            </>
           ) : showStagingPasswordLogin ? (
             <div className="space-y-5">
               <StagingPasswordSignIn className="w-full py-5" />
@@ -85,7 +94,9 @@ export default async function LoginPage() {
             <GoogleSignInButton className="w-full py-5" />
           )}
           <div className="border-t border-white/20 pt-4">
-            <p className="text-xs text-white/70">Version {packageJson.version}</p>
+            <p className="text-xs text-white/70">
+              Version {packageJson.version}
+            </p>
           </div>
         </CardContent>
       </Card>
@@ -96,7 +107,7 @@ export default async function LoginPage() {
           alt="Grayscale Development logo"
           width={18}
           height={18}
-          className="h-[18px] w-[18px] rounded-sm object-contain invert opacity-50"
+          className="h-[18px] w-[18px] rounded-sm object-contain opacity-50 invert"
         />
         <p className="text-xs font-medium">Created by Grayscale Development</p>
       </div>

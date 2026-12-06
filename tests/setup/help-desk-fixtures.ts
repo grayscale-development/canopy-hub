@@ -251,6 +251,7 @@ async function ensureUsers(supabase: SupabaseClient) {
           fixture.departments.map((department_code) => ({
             user_id: id,
             department_code,
+            display_name: fixture.name,
           })),
           { onConflict: "user_id,department_code" }
         )

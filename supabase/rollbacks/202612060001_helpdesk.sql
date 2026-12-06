@@ -1,4 +1,5 @@
 -- Local/demo rollback. This permanently deletes Help Desk data.
+drop function if exists public.helpdesk_send_message(uuid, integer, text, text, uuid);
 drop table if exists public.helpdesk_ai_corrections cascade;
 drop table if exists public.helpdesk_ai_suggestions cascade;
 drop table if exists public.helpdesk_messages cascade;

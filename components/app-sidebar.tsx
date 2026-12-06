@@ -66,18 +66,24 @@ export async function AppSidebar({
       null,
   }
 
-  const [canViewSettings, canManageFeedback] = await Promise.all([
-    userHasPermissionCode({
-      supabase,
-      userId: authUser.id,
-      code: SETTINGS_ACCESS_PERMISSION,
-    }),
-    userHasPermissionCode({
-      supabase,
-      userId: authUser.id,
-      code: FEEDBACK_MANAGE_PERMISSION,
-    }),
-  ])
+  const [canViewSettings, canManageFeedback, canViewHelpDesk] =
+    await Promise.all([
+      userHasPermissionCode({
+        supabase,
+        userId: authUser.id,
+        code: SETTINGS_ACCESS_PERMISSION,
+      }),
+      userHasPermissionCode({
+        supabase,
+        userId: authUser.id,
+        code: FEEDBACK_MANAGE_PERMISSION,
+      }),
+      userHasPermissionCode({
+        supabase,
+        userId: authUser.id,
+        code: "helpdesk.beta",
+      }),
+    ])
 
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -112,7 +118,10 @@ export async function AppSidebar({
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <AppSidebarNav activePath={activePath} />
+        <AppSidebarNav
+          activePath={activePath}
+          canViewHelpDesk={canViewHelpDesk}
+        />
 
         <SidebarGroup>
           <SidebarGroupLabel>Library</SidebarGroupLabel>
