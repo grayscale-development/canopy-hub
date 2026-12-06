@@ -16,6 +16,8 @@ export interface RetryClock {
 export interface ClassifiedError {
   transient: boolean;
   timeout: boolean;
+  rateLimited: boolean;
+  retryAfterMs: number | null;
   status: number | null;
   code: string | null;
   message: string;
@@ -86,23 +88,31 @@ export function classifyError(err: unknown): ClassifiedError {
   const code = parts.code;
   const status = parts.status;
   const message = parts.message;
+  const rateLimitError = (Deno.errors as unknown as { RateLimitError?: typeof Error })
+    .RateLimitError;
+  const hint = /retry after (\d+)\s*ms/i.exec(message);
+  const retryAfterMs = readNumber(rec?.retryAfterMs) ??
+    (hint ? readNumber(Number(hint[1])) : null);
 
   const timeout = code === "57014" || TIMEOUT_MESSAGE_RE.test(message);
   const http429 = status === 429 || code === "429" || /\b429\b/.test(message) ||
     /too many requests/i.test(message);
+  const rateLimited = http429 || name === "RateLimitError" ||
+    (typeof rateLimitError === "function" && err instanceof rateLimitError) ||
+    /rate limit exceeded for trace/i.test(message) || hint !== null;
   const http5xx = (status != null && status >= 500 && status <= 599) ||
     (code != null && /^5\d\d$/.test(code));
   const network = name === "TypeError" || NETWORK_MESSAGE_RE.test(message);
 
   if (status != null && NON_RETRYABLE_STATUSES.has(status)) {
-    return { transient: false, timeout: false, status, code, message };
+    return { transient: false, timeout: false, rateLimited: false, retryAfterMs, status, code, message };
   }
   if (code && CONSTRAINT_CODE_RE.test(code)) {
-    return { transient: false, timeout: false, status, code, message };
+    return { transient: false, timeout: false, rateLimited: false, retryAfterMs, status, code, message };
   }
 
-  const transient = timeout || http429 || http5xx || network;
-  return { transient, timeout, status, code, message };
+  const transient = timeout || rateLimited || http5xx || network;
+  return { transient, timeout, rateLimited, retryAfterMs, status, code, message };
 }
 
 export function isStatementTimeout(err: unknown): boolean {
@@ -119,6 +129,46 @@ const defaultClock: RetryClock = {
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   random: () => Math.random(),
 };
+
+function isInternalRateLimit(err: unknown, classified: ClassifiedError): boolean {
+  // An HTTP response has already reached the callee or a gateway. Only a 429
+  // is safe to retry; an error body must not turn a 5xx into a rate limit.
+  if (classified.status !== null) return classified.status === 429;
+  if (classified.code && /^[45]\d\d$/.test(classified.code)) {
+    return classified.code === "429";
+  }
+  const rec = asRecord(err);
+  const name = typeof rec?.name === "string" ? rec.name : "";
+  const rateLimitError = (Deno.errors as unknown as { RateLimitError?: typeof Error }).RateLimitError;
+  if (name === "RateLimitError" || (typeof rateLimitError === "function" && err instanceof rateLimitError)) return true;
+  if (name === "TypeError" || name === "TimeoutError" || NETWORK_MESSAGE_RE.test(classified.message) || TIMEOUT_MESSAGE_RE.test(classified.message)) return false;
+  return /rate limit exceeded for trace/i.test(classified.message) || /retry after (\d+)\s*ms/i.test(classified.message);
+}
+
+export async function retryInternalCall<T>(
+  op: () => Promise<T>,
+  clock: Partial<RetryClock> = {},
+  onRetry: (details: { attempt: number; delayMs: number; retryAfterMs: number | null }) => void = () => {},
+): Promise<T> {
+  const sleep = clock.sleep ?? defaultClock.sleep;
+  const random = clock.random ?? defaultClock.random;
+  let sleptMs = 0;
+  for (let attempt = 0;; attempt += 1) {
+    try {
+      return await op();
+    } catch (err) {
+      const classified = classifyError(err);
+      if (!isInternalRateLimit(err, classified) || attempt >= RETRY_BACKOFF_MS.length) throw err;
+      const delayMs = classified.retryAfterMs !== null
+        ? Math.max(0, classified.retryAfterMs) + 250 + Math.floor(random() * 100)
+        : backoffDelayMs(attempt, random);
+      if (sleptMs + delayMs > MAX_EXTRA_SLEEP_MS) throw err;
+      onRetry({ attempt: attempt + 1, delayMs, retryAfterMs: classified.retryAfterMs });
+      await sleep(delayMs);
+      sleptMs += delayMs;
+    }
+  }
+}
 
 interface ChunkAttemptState {
   timeoutAttempts: number;

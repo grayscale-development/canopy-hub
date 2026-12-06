@@ -28,6 +28,25 @@ export interface HandoffInput {
   reason: "success" | "partial" | "continue_run_failed" | "outer_catch";
 }
 
+export async function finishFailedContinuation(deps: {
+  persist: () => Promise<void>;
+  alert: () => Promise<void>;
+  handoff: () => Promise<void>;
+  onError: (step: "persist" | "alert", error: unknown) => void;
+}): Promise<void> {
+  try {
+    await deps.persist();
+  } catch (err) {
+    deps.onError("persist", err);
+  }
+  try {
+    await deps.alert();
+  } catch (err) {
+    deps.onError("alert", err);
+  }
+  await deps.handoff();
+}
+
 export function createQueueHandoff(deps: {
   postNext: PostNextFn;
   log: LogFn;

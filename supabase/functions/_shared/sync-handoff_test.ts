@@ -1,4 +1,4 @@
-import { createQueueHandoff } from "./sync-handoff.ts";
+import { createQueueHandoff, finishFailedContinuation } from "./sync-handoff.ts";
 
 function assertEquals(actual: unknown, expected: unknown) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
@@ -79,6 +79,26 @@ Deno.test("continueRun failure hands off exactly once", async () => {
   });
   assertEquals(posts.length, 1);
   assertEquals(logs[0]?.message, "data-sync queued next source");
+});
+
+Deno.test("continueRun failure attempts both persistence and alert before one handoff", async () => {
+  for (const failing of ["none", "persist", "alert", "both"]) {
+    const steps: string[] = [];
+    const { posts, handoff } = setup();
+    await finishFailedContinuation({
+      persist: async () => { steps.push("persist"); if (failing === "persist" || failing === "both") throw new Error("persist"); },
+      alert: async () => { steps.push("alert"); if (failing === "alert" || failing === "both") throw new Error("alert"); },
+      onError: (step) => steps.push(`error:${step}`),
+      handoff: async () => {
+        steps.push("handoff");
+        await handoff.handoffIfTerminal({ status: "failed", queue, runId: "run", fromSourceKey: "source", reason: "continue_run_failed" });
+        await handoff.handoffIfTerminal({ status: "failed", queue, runId: "run", fromSourceKey: "source", reason: "outer_catch" });
+      },
+    });
+    assertEquals(posts.length, 1);
+    assertEquals(steps.filter((step) => !step.startsWith("error:")), ["persist", "alert", "handoff"]);
+    assertEquals(steps.filter((step) => step.startsWith("error:")).length, failing === "both" ? 2 : failing === "none" ? 0 : 1);
+  }
 });
 
 Deno.test("outer catch hands off exactly once", async () => {
